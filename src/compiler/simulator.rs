@@ -250,8 +250,11 @@ thread_local! {}
 // virtual interface type is keyed by its folded parameter values; §8.13, §8.25.1 (#1844): a base
 // class's type parameter binds to a type named through a specialization in an extends clause;
 // §8.9, §10.4.2 (#1846): a nonblocking assignment to a static class array element is sized by
-// the class's store; #1810: wire array_first_id / array_nd_first_id into compiled free functions.
-const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_319e;
+// the class's store; #1810: wire array_first_id / array_nd_first_id into compiled free functions;
+// #1867: ref formal inlining gate; #1879: ArrayOperand::Dense carries elem_two_state.
+// §16.3, §16.4 (#1855): immediate and deferred assertions of an instance carry its file;
+// §7.2.1, §11.5.1 (core #341): parameters folded from constant-function selects.
+const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_31a0;
 
 /// Rows of `Simulator::elem_struct_memo`: object class -> member -> (the
 /// specialization's value parameters, the struct laid out with them).
@@ -653,8 +656,12 @@ macro_rules! write_sig {
 // lane indices are bounds-checked before scaling; §6.16.3 (#1792): design string character selects emit GetC.
 // §20.6.2, §11.4.14.1: `$bits` of a class-typed variable or a dynamically sized aggregate, and
 // a stream of a class handle, an associative array or a collection of collections, are left to
-// the run time; §7.4.5, §8.9: multi-dimensional static class arrays are one store of elements.
-const PREPARED_COMB_MAGIC: &[u8; 8] = b"XZCMB095";
+// the run time; §7.4.5, §8.9: multi-dimensional static class arrays are one store of elements;
+// #1867/#1877/#1879: ref formal inlining gate, explicit `always @ sig` routing, and 2-state array OOB.
+// §7.6, §10.3, §10.7 (#1865): a row driven by a whole 1-D or same-shape N-D unpacked array is
+// expanded per element; §9.4.2 (#1878): a block that reads its clock as data stays out of the
+// edge-engine skip; §16.3 (#1855): instance assertions report their own file.
+const PREPARED_COMB_MAGIC: &[u8; 8] = b"XZCMB097";
 
 // Register the actual names written to each table, including dynamically
 // created associative rows and metadata with no corresponding signal value.

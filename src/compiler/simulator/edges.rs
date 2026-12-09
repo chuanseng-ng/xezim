@@ -1492,17 +1492,82 @@ impl Simulator {
                     Self::collect_sampled_sites_expr(a, out);
                 }
             }
-            ExprKind::SystemCall { args, .. } | ExprKind::Call { args, .. } => {
+            ExprKind::SystemCall { args, .. } => {
                 for a in args {
                     Self::collect_sampled_sites_expr(a, out);
                 }
             }
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Call { func, args } => {
+                Self::collect_sampled_sites_expr(func, out);
+                for a in args {
+                    Self::collect_sampled_sites_expr(a, out);
+                }
+            }
+            ExprKind::Binary { left, right, .. } | ExprKind::Range(left, right) => {
                 Self::collect_sampled_sites_expr(left, out);
                 Self::collect_sampled_sites_expr(right, out);
             }
-            ExprKind::Unary { operand, .. } => Self::collect_sampled_sites_expr(operand, out),
-            ExprKind::Paren(inner) => Self::collect_sampled_sites_expr(inner, out),
+            ExprKind::Unary { operand, .. } | ExprKind::Paren(operand) => {
+                Self::collect_sampled_sites_expr(operand, out);
+            }
+            ExprKind::SvaClocked { body, .. } => {
+                Self::collect_sampled_sites_expr(body, out);
+            }
+            ExprKind::Inside { expr, ranges } => {
+                Self::collect_sampled_sites_expr(expr, out);
+                for r in ranges {
+                    Self::collect_sampled_sites_expr(r, out);
+                }
+            }
+            ExprKind::Concatenation(items) => {
+                for i in items {
+                    Self::collect_sampled_sites_expr(i, out);
+                }
+            }
+            ExprKind::Replication { count, exprs } => {
+                Self::collect_sampled_sites_expr(count, out);
+                for i in exprs {
+                    Self::collect_sampled_sites_expr(i, out);
+                }
+            }
+            ExprKind::Index { expr, index } => {
+                Self::collect_sampled_sites_expr(expr, out);
+                Self::collect_sampled_sites_expr(index, out);
+            }
+            ExprKind::RangeSelect {
+                expr, left, right, ..
+            } => {
+                Self::collect_sampled_sites_expr(expr, out);
+                Self::collect_sampled_sites_expr(left, out);
+                Self::collect_sampled_sites_expr(right, out);
+            }
+            ExprKind::MemberAccess { expr, .. } => {
+                Self::collect_sampled_sites_expr(expr, out);
+            }
+            ExprKind::AssignmentPattern(items) => {
+                for it in items {
+                    if let crate::ast::expr::AssignmentPatternItem::Keyed(k, _) = it {
+                        Self::collect_sampled_sites_expr(k, out);
+                    }
+                    Self::collect_sampled_sites_expr(it.expr(), out);
+                }
+            }
+            ExprKind::TypedPattern { pattern, .. } => {
+                Self::collect_sampled_sites_expr(pattern, out);
+            }
+            ExprKind::StreamOp {
+                slice_size, exprs, ..
+            } => {
+                if let Some(s) = slice_size {
+                    Self::collect_sampled_sites_expr(s, out);
+                }
+                for i in exprs {
+                    Self::collect_sampled_sites_expr(i, out);
+                }
+            }
+            ExprKind::NamedArg { expr: Some(e), .. } => {
+                Self::collect_sampled_sites_expr(e, out);
+            }
             ExprKind::Conditional {
                 condition,
                 then_expr,
@@ -1577,13 +1642,22 @@ impl Simulator {
                     1
                 };
                 let _ = self.sampled_fn_via_watch(&ex, &ar, depth);
+                for a in &ar {
+                    self.scan_sampled_expr(a);
+                }
             }
-            ExprKind::SystemCall { args, .. } | ExprKind::Call { args, .. } => {
+            ExprKind::SystemCall { args, .. } => {
                 for a in args {
                     self.scan_sampled_expr(a);
                 }
             }
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Call { func, args } => {
+                self.scan_sampled_expr(func);
+                for a in args {
+                    self.scan_sampled_expr(a);
+                }
+            }
+            ExprKind::Binary { left, right, .. } | ExprKind::Range(left, right) => {
                 self.scan_sampled_expr(left);
                 self.scan_sampled_expr(right);
             }
@@ -1591,6 +1665,12 @@ impl Simulator {
                 self.scan_sampled_expr(operand)
             }
             ExprKind::SvaClocked { body, .. } => self.scan_sampled_expr(body),
+            ExprKind::Inside { expr, ranges } => {
+                self.scan_sampled_expr(expr);
+                for r in ranges {
+                    self.scan_sampled_expr(r);
+                }
+            }
             ExprKind::RangeSelect {
                 expr, left, right, ..
             } => {
@@ -1612,10 +1692,39 @@ impl Simulator {
                     self.scan_sampled_expr(i);
                 }
             }
+            ExprKind::Replication { count, exprs } => {
+                self.scan_sampled_expr(count);
+                for i in exprs {
+                    self.scan_sampled_expr(i);
+                }
+            }
             ExprKind::Index { expr, index } => {
                 self.scan_sampled_expr(expr);
                 self.scan_sampled_expr(index);
             }
+            ExprKind::MemberAccess { expr, .. } => {
+                self.scan_sampled_expr(expr);
+            }
+            ExprKind::AssignmentPattern(items) => {
+                for it in items {
+                    if let crate::ast::expr::AssignmentPatternItem::Keyed(k, _) = it {
+                        self.scan_sampled_expr(k);
+                    }
+                    self.scan_sampled_expr(it.expr());
+                }
+            }
+            ExprKind::TypedPattern { pattern, .. } => self.scan_sampled_expr(pattern),
+            ExprKind::StreamOp {
+                slice_size, exprs, ..
+            } => {
+                if let Some(s) = slice_size {
+                    self.scan_sampled_expr(s);
+                }
+                for i in exprs {
+                    self.scan_sampled_expr(i);
+                }
+            }
+            ExprKind::NamedArg { expr: Some(e), .. } => self.scan_sampled_expr(e),
             _ => {}
         }
     }
@@ -3466,12 +3575,16 @@ impl Simulator {
                             .flatten()
                             .unwrap_or_default(),
                     ));
-                    if let Some(scope) = self.edge_block_scope.get(bi).and_then(|s| s.as_ref()) {
+                    // $time/%t in the fallback body must scale to THIS
+                    // block's module timescale, and its assertions report
+                    // THIS block's source file (see current_module_def,
+                    // current_src_file): "" for a top block, so it does not
+                    // take the unit of whichever process ran last.
+                    let scope = self.edge_block_scope.get(bi).cloned().flatten();
+                    if let Some(scope) = &scope {
                         *self.name_resolve_hint.borrow_mut() = Some(scope.clone());
-                        // $time/%t in the fallback body must scale to THIS
-                        // block's module timescale (see current_module_def).
-                        self.timescale_scope_override = Some(scope.clone());
                     }
+                    self.timescale_scope_override = Some(scope.unwrap_or_default());
                     if !self.exec_bytecode(bi) {
                         self.exec_statement(&blocks[bi].stmt);
                     }
