@@ -254,7 +254,8 @@ thread_local! {}
 // #1867: ref formal inlining gate; #1879: ArrayOperand::Dense carries elem_two_state.
 // §16.3, §16.4 (#1855): immediate and deferred assertions of an instance carry its file;
 // §7.2.1, §11.5.1 (core #341): parameters folded from constant-function selects.
-const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_31a0;
+// §8.4, §13.4.1: the return variable of a method returning a class handle starts as null.
+const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_31a1;
 
 /// Rows of `Simulator::elem_struct_memo`: object class -> member -> (the
 /// specialization's value parameters, the struct laid out with them).
