@@ -1652,3 +1652,6 @@ mod fixed_scalar_nd;
 mod implicit_return_null;
 #[path = "classes/property_named_like_class_receiver.rs"]
 mod property_named_like_class_receiver;
+
+#[path = "classes/covergroup_item_options.rs"]
+mod covergroup_item_options;
