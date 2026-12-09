@@ -1630,3 +1630,6 @@ mod class_typedef_packed_array_local;
 mod batch21_class_struct_foreach_fixes;
 #[path = "classes/batch22_class_and_cg_fixes.rs"]
 mod batch22_class_and_cg_fixes;
+
+#[path = "classes/covergroup_item_options.rs"]
+mod covergroup_item_options;
