@@ -679,3 +679,6 @@ mod sva_idle_guard_exactness;
 mod procedural_timing_controls_1717;
 #[path = "scheduling/pending_intra_write_checkpoint.rs"]
 mod pending_intra_write_checkpoint;
+
+#[path = "scheduling/program_exit_24_7.rs"]
+mod program_exit_24_7;
