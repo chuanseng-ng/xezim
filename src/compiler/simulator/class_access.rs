@@ -316,6 +316,34 @@ impl Simulator {
         self.cg_index(h)
     }
 
+    /// Evaluate an option expression of covergroup instance `idx` in the
+    /// instance's own scope (`cg_bin_scope`), so one set from a constructor
+    /// argument reads back as the value the coverage uses.
+    pub(super) fn cg_eval_in_inst_scope(&mut self, idx: usize, e: &Expression) -> Option<Value> {
+        let inst = self.cg_heap.get(idx)?.as_ref()?;
+        let scope = Self::cg_bin_scope(inst);
+        if scope.is_empty() {
+            return Some(self.eval_expr(e));
+        }
+        let frame = scope.iter().cloned().collect();
+        let owner = inst.owner;
+        let scope_hint = inst
+            .cg_name
+            .rsplit_once('.')
+            .filter(|_| !inst.cg_name.contains("::"))
+            .map(|(scope, _)| scope.to_string());
+        let saved_hint = scope_hint.map(|scope| self.name_resolve_hint.replace(Some(scope)));
+        self.push_local_frame(frame);
+        self.this_stack.push(owner);
+        let value = self.eval_expr(e);
+        self.this_stack.pop();
+        self.pop_local_frame();
+        if let Some(saved_hint) = saved_hint {
+            self.name_resolve_hint.replace(saved_hint);
+        }
+        Some(value)
+    }
+
     /// §19.7 `cg.option.<name>`: the value set at run time, else by the
     /// covergroup body, else the option's default. A body option is read in
     /// the instance's own scope (`cg_bin_scope`), so one set from a
@@ -332,27 +360,7 @@ impl Simulator {
             })
         });
         if let Some(e) = body {
-            let scope = Self::cg_bin_scope(inst);
-            if scope.is_empty() {
-                return Some(self.eval_expr(&e));
-            }
-            let frame = scope.iter().cloned().collect();
-            let owner = inst.owner;
-            let scope_hint = inst
-                .cg_name
-                .rsplit_once('.')
-                .filter(|_| !inst.cg_name.contains("::"))
-                .map(|(scope, _)| scope.to_string());
-            let saved_hint = scope_hint.map(|scope| self.name_resolve_hint.replace(Some(scope)));
-            self.push_local_frame(frame);
-            self.this_stack.push(owner);
-            let value = self.eval_expr(&e);
-            self.this_stack.pop();
-            self.pop_local_frame();
-            if let Some(saved_hint) = saved_hint {
-                self.name_resolve_hint.replace(saved_hint);
-            }
-            return Some(value);
+            return self.cg_eval_in_inst_scope(idx, &e);
         }
         let n = match field {
             "weight" | "at_least" => 1,
@@ -400,8 +408,7 @@ impl Simulator {
     pub(super) fn pkg_qual_collection_key(&self, pkg: &str, leaf: &str) -> Option<String> {
         let q = format!("{}::{}", pkg, leaf);
         (self.has_array_entry(&q)
-            || self.module.arrays_2d.contains_key(&q)
-            || self.module.arrays_nd.contains_key(&q)
+            || self.has_array_2d_or_nd(&q)
             || self.has_dynamic_array(&q)
             || self.has_assoc_entry(&q))
         .then_some(q)
@@ -630,8 +637,7 @@ impl Simulator {
             if self.signal_name_to_id.contains_key(raw.as_str())
                 || self.sig_contains_key(raw.as_str())
                 || self.has_array_entry(raw.as_str())
-                || self.module.arrays_2d.contains_key(raw.as_str())
-                || self.module.arrays_nd.contains_key(raw.as_str())
+                || self.has_array_2d_or_nd(raw.as_str())
                 || self.has_dynamic_array(raw.as_str())
                 || self.has_assoc_entry(raw.as_str())
                 || self.module.struct_members.contains_key(raw.as_str())
@@ -775,8 +781,7 @@ impl Simulator {
         self.signal_name_to_id.contains_key(name)
             || self.sig_contains_key(name)
             || self.has_array_entry(name)
-            || self.module.arrays_2d.contains_key(name)
-            || self.module.arrays_nd.contains_key(name)
+            || self.has_array_2d_or_nd(name)
             || self.has_dynamic_array(name)
             || self.has_assoc_entry(name)
             || self.module.struct_members.contains_key(name)
@@ -907,8 +912,7 @@ impl Simulator {
                         || self.sig_contains_key(bound.as_ref())
                         || self.module.parameters.contains_key(bound.as_ref())
                         || self.has_array_entry(bound.as_ref())
-                        || self.module.arrays_2d.contains_key(bound.as_ref())
-                        || self.module.arrays_nd.contains_key(bound.as_ref())
+                        || self.has_array_2d_or_nd(bound.as_ref())
                         || self.has_dynamic_array(bound.as_ref())
                         || self.has_assoc_entry(bound.as_ref())
                         || self.module.struct_members.contains_key(bound.as_ref())
@@ -931,8 +935,7 @@ impl Simulator {
                 && (self.signal_name_to_id.contains_key(raw.as_str())
                     || self.sig_contains_key(&raw)
                     || self.has_array_entry(&raw)
-                    || self.module.arrays_2d.contains_key(&raw)
-                    || self.module.arrays_nd.contains_key(&raw)
+                    || self.has_array_2d_or_nd(&raw)
                     || self.has_dynamic_array(&raw)
                     || self.has_queue_var(&raw)
                     || self.has_assoc_entry(&raw)
@@ -1279,8 +1282,7 @@ impl Simulator {
         //    the first segment and re-checking.
         let check_known_or_signal = |name: &str, this: &Self| -> bool {
             this.has_array_entry(name)
-                || this.module.arrays_2d.contains_key(name)
-                || this.module.arrays_nd.contains_key(name)
+                || this.has_array_2d_or_nd(name)
                 || this.has_dynamic_array(name)
                 // An UNPACKED STRUCT has no container signal — its leaves are
                 // the storage — so a hierarchical reference to the struct
