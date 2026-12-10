@@ -11,6 +11,9 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 **Correctness**
 
 - A member write through a wildcard-imported package variable of an unpacked struct type (`import pkg::*; sv.x = 6;`, also `+=`, `++` and after a whole assignment) reaches the variable. The import gave the struct a packed bit layout, so the write went into the whole-variable signal that no read uses, and the member kept its old value; an explicit import and `pkg::sv.x` were not affected. Fixed in xezim-core (xezim-core#18); the previously ignored `package_struct_items_in_driver_patterns` passes (§26.3, §7.2, chuanseng-ng/xezim#40)
+- `$sreadmemb` and `$sreadmemh(mem, start, finish, string {, string})` load the memory from the strings, in the format of a `$readmem` file (values separated by white space, `@address`), up to the finish address. They were accepted and ignored with a warning. A call without a memory, start, finish and a string still warns once and leaves the memory unchanged (Annex D, chuanseng-ng/xezim#39)
+- The options of a coverpoint or a cross read back as `<instance>.<item>.option.<name>` (`g.cp.option.weight`, `.goal`, `.at_least`, ...): the value set in the item's body, a constructor argument included, else the default (`weight` 1, `goal` 100) or the covergroup's own value. The read gave 0 or x although the coverage used the value (§19.7, chuanseng-ng/xezim#38)
+- `$exit` in a program ends only that program: its processes and their descendants terminate, the other programs run on, and the run ends by the implicit `$finish` once every program has exited. It ended the whole run at once, so a second program stopped short (§24.7, §24.3, chuanseng-ng/xezim#34)
 - A block whose body branches on its clock's level (`always @(cen or clk) if (clk === 1'b1 && last_clk === 1'b0) ...`) runs on every clock event again; the edge engine skipped a fire as redundant after another input of the sensitivity list changed, and the memory write in the body was lost (§9.4.2, #1878, contributed by davekeeshan)
 - A row of a multi-dimensional unpacked array driven by a whole unpacked array of the same shape (`assign dst[1] = src;`, with a one- or multi-dimensional `src`) drives each element of the row, pairing elements by position in every dimension; the row read x (§7.6, §10.3, §10.7, #1865, contributed by kkkkkkul)
 - An immediate or deferred `assert`/`cover` in an edge-triggered `always` or an `always_comb` of a module in another file is reported in `xezim_cov.json` at its own file and line, where it took the file of the process that ran last (§16.3, §16.4, #1855, contributed by shabbarvejlani)
@@ -472,6 +475,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
   arrays, queues, method formals (`output`/`inout`/`ref`), and specialized scope
   declarations, including when the base parameters come from an expression in
   the extends clause (§6.18, §8.13, §8.25, §13.5.1).
+- A class object's queue, dynamic, associative and fixed array properties, and the collections inside its struct properties, are stored with the object and released with it. A shallow copy (`b = new a`) owns its own nested rows, so a `delete` or write through the copy no longer reached the source's rows (`int v[][int][string]`, `st.d[0]`); `$bits` and streaming of an associative member of a struct property (`$bits(o.st.aa)`) use its entries; and a compiled method whose return type is a type parameter bound to `string` returns the whole string, not its last four bytes (§7.2, §7.8, §7.10, §8.12, §8.25, §11.4.14, §20.6.2, #1714, contributed by Thomasb81)
 
 **Performance**
 
@@ -565,6 +569,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
   behavior. Identifier lookup uses a first-byte filter for special names.
 - Interpreted comparisons reuse task-frame type lookups and skip width
   queries for plain reads compared with known integer literals.
+- A compiled class method writes a member of an unpacked struct property (`p.a = e`) without leaving compiled code, about 40% fewer instructions on a loop of such writes (#1714, contributed by Thomasb81)
 
 **Command line**
 
