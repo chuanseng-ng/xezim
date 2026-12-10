@@ -10,6 +10,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 **Correctness**
 
+- `$exit` in a program ends only that program: its processes and their descendants terminate, the other programs run on, and the run ends by the implicit `$finish` once every program has exited. It ended the whole run at once, so a second program stopped short (§24.7, §24.3, chuanseng-ng/xezim#34)
 - A block whose body branches on its clock's level (`always @(cen or clk) if (clk === 1'b1 && last_clk === 1'b0) ...`) runs on every clock event again; the edge engine skipped a fire as redundant after another input of the sensitivity list changed, and the memory write in the body was lost (§9.4.2, #1878, contributed by davekeeshan)
 - A row of a multi-dimensional unpacked array driven by a whole unpacked array of the same shape (`assign dst[1] = src;`, with a one- or multi-dimensional `src`) drives each element of the row, pairing elements by position in every dimension; the row read x (§7.6, §10.3, §10.7, #1865, contributed by kkkkkkul)
 - An immediate or deferred `assert`/`cover` in an edge-triggered `always` or an `always_comb` of a module in another file is reported in `xezim_cov.json` at its own file and line, where it took the file of the process that ran last (§16.3, §16.4, #1855, contributed by shabbarvejlani)
