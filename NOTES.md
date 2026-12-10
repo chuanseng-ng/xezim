@@ -10,6 +10,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 **Correctness**
 
+- The match items of `first_match(seq, x = 1, ...)` (assignments to sequence local variables, increments, subroutine calls) run on the match `first_match` keeps; `first_match(a ##0 b, x = 1) |-> (x == 1)` failed because the items were dropped. Fixed in xezim-core (xezim-core#22); no runtime change was needed (§16.9.7, §16.10, chuanseng-ng/xezim#36)
 - A block whose body branches on its clock's level (`always @(cen or clk) if (clk === 1'b1 && last_clk === 1'b0) ...`) runs on every clock event again; the edge engine skipped a fire as redundant after another input of the sensitivity list changed, and the memory write in the body was lost (§9.4.2, #1878, contributed by davekeeshan)
 - A row of a multi-dimensional unpacked array driven by a whole unpacked array of the same shape (`assign dst[1] = src;`, with a one- or multi-dimensional `src`) drives each element of the row, pairing elements by position in every dimension; the row read x (§7.6, §10.3, §10.7, #1865, contributed by kkkkkkul)
 - An immediate or deferred `assert`/`cover` in an edge-triggered `always` or an `always_comb` of a module in another file is reported in `xezim_cov.json` at its own file and line, where it took the file of the process that ran last (§16.3, §16.4, #1855, contributed by shabbarvejlani)
