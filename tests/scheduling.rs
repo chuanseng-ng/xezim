@@ -679,3 +679,5 @@ mod sva_idle_guard_exactness;
 mod procedural_timing_controls_1717;
 #[path = "scheduling/pending_intra_write_checkpoint.rs"]
 mod pending_intra_write_checkpoint;
+#[path = "scheduling/first_match_match_items.rs"]
+mod first_match_match_items;
