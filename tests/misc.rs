@@ -748,3 +748,5 @@ mod process_illegal_new_and_extends;
 mod fork_scale_perf;
 #[path = "misc/proc_fsm_general_initial.rs"]
 mod proc_fsm_general_initial;
+#[path = "misc/sreadmem_strings.rs"]
+mod sreadmem_strings;
