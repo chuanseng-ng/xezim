@@ -1648,3 +1648,6 @@ mod multi_dyn_queue_coll;
 mod fixed_scalar_nd;
 #[path = "classes/implicit_return_null.rs"]
 mod implicit_return_null;
+
+#[path = "classes/covergroup_item_options.rs"]
+mod covergroup_item_options;
