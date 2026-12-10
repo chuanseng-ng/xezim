@@ -10,6 +10,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 **Correctness**
 
+- A checker's `event` formal bound to an edge at the instance (`ck c(posedge clk, a)`, `negedge`, `edge`) drives `always_ff @formal` in the checker body; the block never ran because the substitution kept the checker-local name of the formal. Fixed in xezim-core (xezim-core#20); the `17.7_checker_always_ff` reference line (`nreq = 3`) is checked again (§17.2, §17.7, chuanseng-ng/xezim#37)
 - A block whose body branches on its clock's level (`always @(cen or clk) if (clk === 1'b1 && last_clk === 1'b0) ...`) runs on every clock event again; the edge engine skipped a fire as redundant after another input of the sensitivity list changed, and the memory write in the body was lost (§9.4.2, #1878, contributed by davekeeshan)
 - A row of a multi-dimensional unpacked array driven by a whole unpacked array of the same shape (`assign dst[1] = src;`, with a one- or multi-dimensional `src`) drives each element of the row, pairing elements by position in every dimension; the row read x (§7.6, §10.3, §10.7, #1865, contributed by kkkkkkul)
 - An immediate or deferred `assert`/`cover` in an edge-triggered `always` or an `always_comb` of a module in another file is reported in `xezim_cov.json` at its own file and line, where it took the file of the process that ran last (§16.3, §16.4, #1855, contributed by shabbarvejlani)
