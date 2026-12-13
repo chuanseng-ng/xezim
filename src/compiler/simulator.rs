@@ -256,8 +256,16 @@ thread_local! {}
 // §7.2.1, §11.5.1 (core #341): parameters folded from constant-function selects.
 // §6.11.3, §7.2, §8.25 (#1714): ClassMemberRef::agg_width/agg_signed, a compiled struct-member
 // property store, and a string type-parameter return kept whole.
+// §7.4.1, §7.8.6, §8.4, §10.4: an associative element of a multi-dim or non-zero-based packed
+// element type folds every select label against its own declared dimension; a collection local
+// hides a same-named class property; and a nonblocking part-select write to a collection local
+// commits through the rename its storage carried in the scheduling frame.
+// §9.4.2 (#1920): the process-FSM For gate admits only bodies that suspend on `#` delays —
+// an `@`/`wait` body keeps the AST path — and the task-called delay-loop gate requires an
+// `automatic` callee that holds the loop. §16.3 (#1920): a bare immediate
+// assert/assume/cover lowers to `AssertImm` instead of a statement fallback.
 // §8.4, §13.4.1: the return variable of a method returning a class handle starts as null.
-const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_31a2;
+const METHOD_CACHE_COMPILER_SALT: u64 = 0x6370_6666_31a4;
 
 /// Rows of `Simulator::elem_struct_memo`: object class -> member -> (the
 /// specialization's value parameters, the struct laid out with them).
@@ -2528,6 +2536,12 @@ pub struct Simulator {
     /// only ones whose bare hoisted entry is ambiguous. Empty for a design
     /// without such a collision, which short-circuits the qualified lookup.
     pkg_ambiguous_names: HashSet<String>,
+    /// §26.3: the [`pkg_ambiguous_names`] members as an OR of two FNV bits each
+    /// (see [`write_tracking::name_bit`]). A leaf whose two bits are not both
+    /// set in this word names no ambiguous package name, so `resolve_hier_name`
+    /// may take its memo without hashing the set. Only ever a false-positive
+    /// filter: a saturated word falls back to the exact `contains` lookup.
+    pkg_ambiguous_filter: u64,
     /// §26.3: every package enum member as `pkg::member` -> (value, width),
     /// for the bytecode compiler. The inliner spells a member two packages
     /// both declare as `pkg.member`; compiled blocks used to resolve that to
