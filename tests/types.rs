@@ -1026,3 +1026,5 @@ mod packed_assoc_trailing_part_select_clip;
 
 #[path = "types/packed_assoc_cousin_dispatch.rs"]
 mod packed_assoc_cousin_dispatch;
+#[path = "types/block_local_param_dims.rs"]
+mod block_local_param_dims;
