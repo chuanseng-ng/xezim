@@ -3,7 +3,7 @@
 //! Its processes and their descendants terminate; the other programs keep
 //! running, and the run ends by the implicit `$finish` of §24.3 once every
 //! program has exited. Outside a program `$exit` has nothing to end and
-//! behaves as `$finish`. Tracks chuanseng-ng/xezim#34.
+//! behaves as `$finish`. Tracks #1923.
 
 use xezim::simulate;
 

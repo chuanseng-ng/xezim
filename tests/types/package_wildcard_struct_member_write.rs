@@ -4,7 +4,7 @@
 //! The wildcard import registered a packed bit layout for the struct, so
 //! `sv.x = 6` spliced the value into the whole-variable signal while every
 //! read used the member signals: the write was lost. Explicit imports and
-//! the qualified `pkg::sv.x` were not affected. Tracks chuanseng-ng/xezim#40.
+//! the qualified `pkg::sv.x` were not affected. Tracks aionhw/xezim-core#359.
 
 use xezim::simulate;
 

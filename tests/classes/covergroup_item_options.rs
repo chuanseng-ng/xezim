@@ -3,7 +3,7 @@
 //!
 //! The read resolved `g.cp` as a covergroup handle, found none and fell
 //! through to 0, although the coverage itself already used the value set in
-//! the item's body. Tracks chuanseng-ng/xezim#38.
+//! the item's body. Tracks #1925.
 
 use xezim::simulate;
 

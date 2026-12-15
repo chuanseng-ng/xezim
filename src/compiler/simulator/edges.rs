@@ -148,6 +148,7 @@ impl Simulator {
         let mut writer_count: Vec<u32> = vec![0u32; nsig];
         for entry in &self.comb_entries {
             for &d in &entry.cold.write_signal_ids {
+                let d = d as usize;
                 if d < nsig {
                     writer_count[d] = writer_count[d].saturating_add(1);
                 }
@@ -386,7 +387,7 @@ impl Simulator {
         let mut rank: HashMap<usize, u8> = HashMap::default();
         for e in entries.iter() {
             for &w in &e.cold.write_signal_ids {
-                rank.insert(w, u8::MAX);
+                rank.insert(w as usize, u8::MAX);
             }
         }
         // Shortest weighted distance from the undriven signals, one bucket
@@ -401,6 +402,7 @@ impl Simulator {
                      rank: &mut HashMap<usize, u8>,
                      buckets: &mut Vec<Vec<usize>>| {
             for &w in &entries[ei].cold.write_signal_ids {
+                let w = w as usize;
                 let nr = (rs as usize + step_of(s, rs, w) as usize).min(CAP);
                 if let Some(cur) = rank.get_mut(&w) {
                     if nr < *cur as usize {
@@ -418,7 +420,7 @@ impl Simulator {
                 e.cold
                     .read_signal_ids
                     .iter()
-                    .copied()
+                    .map(|&r| r as usize)
                     .find(|r| !rank.contains_key(r))
             };
             if let Some(s) = free {
@@ -2046,6 +2048,7 @@ impl Simulator {
             slot_val: None,
             slot_time: None,
             default,
+            site: clock_site,
         });
         let mut sample_ids = Vec::new();
         self.collect_sva_signal_ids(operand, &mut sample_ids);
@@ -2099,6 +2102,16 @@ impl Simulator {
             for (sid, v) in &mut saved {
                 std::mem::swap(&mut self.signal_table[*sid], v);
             }
+            // §16.9.3: a sampled-value call in the operand (`$past(m[$past(i)])`)
+            // takes its clock from the same assertion, so evaluate the operand in
+            // that assertion's context, as its body is.
+            let site = self.sampled_watches[i].site;
+            let prev_site = self.active_sva_site;
+            let prev_scope = site.map(|s| {
+                self.active_sva_site = Some(s);
+                self.activation_scope
+                    .replace(Some(self.sva_sites[s].scope.clone()))
+            });
             let gate = self.sampled_watches[i].gate.clone();
             let deferred_gate = self.sampled_watches[i].action_gate && gate.is_some();
             let qualifies =
@@ -2109,6 +2122,10 @@ impl Simulator {
             } else {
                 None
             };
+            if let Some(scope) = prev_scope {
+                self.active_sva_site = prev_site;
+                *self.activation_scope.borrow_mut() = scope;
+            }
             for (sid, v) in saved.into_iter().rev() {
                 self.signal_table[sid] = v;
             }
@@ -3269,6 +3286,11 @@ impl Simulator {
                 let mut block_slices: Vec<(usize, ParallelBlockSlice)> =
                     Vec::with_capacity(parallel_blocks.len());
                 for &bi in &parallel_blocks {
+                    if self.always_inactive_any
+                        && self.is_always_pid_inactive(self.edge_blocks[bi].pid)
+                    {
+                        continue;
+                    }
                     if let Some(cb) = self.compiled_edge_blocks[bi].as_ref() {
                         block_slices.push((
                             bi,
@@ -3439,6 +3461,10 @@ impl Simulator {
                 // Sequential: either the tick is too small to be worth threading,
                 // or calibration found threading to be a net loss on this machine.
                 for &bi in &parallel_blocks {
+                    let block_pid = blocks[bi].pid;
+                    if self.always_inactive_any && self.is_always_pid_inactive(block_pid) {
+                        continue;
+                    }
                     let t = if self.edge_block_stats_enabled {
                         Some(std::time::Instant::now())
                     } else {
@@ -3450,7 +3476,9 @@ impl Simulator {
                             std::sync::atomic::Ordering::Relaxed,
                         );
                     }
+                    let saved_pid = std::mem::replace(&mut self.current_pid, block_pid);
                     self.exec_bytecode(bi);
+                    self.current_pid = saved_pid;
                     if self.profile_report {
                         self.prof_cur.store(
                             crate::compiler::prof_sampler::KIND_OTHER,
@@ -3538,6 +3566,10 @@ impl Simulator {
                 if self.finished {
                     break;
                 }
+                let block_pid = blocks[bi].pid;
+                if self.always_inactive_any && self.is_always_pid_inactive(block_pid) {
+                    continue;
+                }
                 let needs_hint =
                     bi < self.edge_block_needs_hint.len() && self.edge_block_needs_hint[bi];
                 let t_seq = if self.edge_block_stats_enabled {
@@ -3551,6 +3583,7 @@ impl Simulator {
                         std::sync::atomic::Ordering::Relaxed,
                     );
                 }
+                let saved_pid = std::mem::replace(&mut self.current_pid, block_pid);
                 if needs_hint {
                     // §6.21: an AST fallback belongs to this always process,
                     // not to a suspended task that caused edge dispatch.
@@ -3595,6 +3628,7 @@ impl Simulator {
                 } else {
                     self.exec_bytecode(bi);
                 }
+                self.current_pid = saved_pid;
                 if self.profile_report {
                     self.prof_cur.store(
                         crate::compiler::prof_sampler::KIND_OTHER,
