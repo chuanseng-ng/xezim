@@ -3,8 +3,8 @@
 //! reads back in the rest of the property.
 //!
 //! The parser dropped the items, so `x` stayed at its default and the
-//! assertion failed. Core change: chuanseng-ng/xezim-core#22. Tracks
-//! chuanseng-ng/xezim#36.
+//! assertion failed. Core change: aionhw/xezim-core#364. Tracks
+//! aionhw/xezim-core#363.
 
 use xezim::simulate;
 
