@@ -4,7 +4,7 @@
 //! running, and the run ends by the implicit `$finish` of §24.3 once every
 //! program has exited. Called from a thread that does not originate in a
 //! program's initial procedure it "shall be ignored" (§24.7). Tracks
-//! chuanseng-ng/xezim#34.
+//! #1923.
 
 use xezim::simulate;
 

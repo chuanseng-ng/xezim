@@ -2,8 +2,8 @@
 //! (`ck c(posedge clk, a)`) drives `always_ff @formal` in the checker body.
 //!
 //! The substitution kept the checker-local name of the formal, which is no
-//! signal, so the block never ran. Core change: chuanseng-ng/xezim-core#20.
-//! Tracks chuanseng-ng/xezim#37.
+//! signal, so the block never ran. Core change: aionhw/xezim-core#362.
+//! Tracks aionhw/xezim-core#361.
 
 use xezim::simulate;
 

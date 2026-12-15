@@ -547,20 +547,57 @@ fn cell_two_state(sim: &Simulator, id: usize) -> bool {
     }
 }
 
-/// A VPI deposit (`vpi_put_value` with vpiNoDelay): the value lands and the
-/// signal's readers are woken, exactly as `vpi_put_value` does it.
-fn deposit(sim: &mut Simulator, id: usize, value: Value) {
-    if is_packed_id(id) {
-        sim.cell_write(id, &value);
-        return;
+/// The nets `id` is one net with, `id` included. §23.3.3.7: a port that
+/// connects two nets by whole-net identifiers joins them into a single net,
+/// so a deposit on either name (§38.34) is seen through both. The simulator
+/// keeps an output connect as its own propagation step
+/// (`collapse_identity_port_nets`), so a deposit on the driven side would
+/// stop there. A variable on either side is a continuous assignment instead
+/// (§23.3.3.2) and is left out.
+pub(super) fn port_net_peers(sim: &mut Simulator, id: usize) -> Option<Rc<[usize]>> {
+    if sim.port_net_peers.is_none() {
+        fn root(up: &HashMap<usize, usize>, mut x: usize) -> usize {
+            while let Some(&p) = up.get(&x) {
+                x = p;
+            }
+            x
+        }
+        let mut up: HashMap<usize, usize> = HashMap::default();
+        let mut members: Vec<usize> = Vec::new();
+        for (formal, actual) in &sim.module.port_aliases {
+            let (Some(&f), Some(&a)) = (
+                sim.signal_name_to_id.get(formal.as_str()),
+                sim.signal_name_to_id.get(actual.as_str()),
+            ) else {
+                continue;
+            };
+            if f == a
+                || !sim.module.nets.contains(formal.as_str())
+                || !sim.module.nets.contains(actual.as_str())
+                || sim.signal_widths.get(f) != sim.signal_widths.get(a)
+            {
+                continue;
+            }
+            members.extend([f, a]);
+            let (rf, ra) = (root(&up, f), root(&up, a));
+            if rf != ra {
+                up.insert(rf, ra);
+            }
+        }
+        members.sort_unstable();
+        members.dedup();
+        let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
+        for &x in &members {
+            groups.entry(root(&up, x)).or_default().push(x);
+        }
+        let mut peers: HashMap<usize, Rc<[usize]>> = HashMap::default();
+        for group in groups.into_values() {
+            let group: Rc<[usize]> = group.into();
+            peers.extend(group.iter().map(|&x| (x, Rc::clone(&group))));
+        }
+        sim.port_net_peers = Some(peers);
     }
-    write_sig!(sim, id, value);
-    sim.after_signal_write(id);
-    if id < sim.dirty_signals.len() && !sim.dirty_signals[id] {
-        sim.dirty_signals[id] = true;
-        sim.dirty_list.push(id);
-    }
-    sim.dirty_any = true;
+    sim.port_net_peers.as_ref()?.get(&id).cloned()
 }
 
 /// `vpiPropagateOff`: the value lands, but nothing that reads the signal is
@@ -1748,7 +1785,7 @@ pub extern "C" fn vpi_put_value_array(
                 if quiet {
                     deposit_quiet(sim, id, v);
                 } else {
-                    deposit(sim, id, v);
+                    super::vpi_value::deposit(sim, id, v);
                 }
             }
             Ok(())
@@ -1912,7 +1949,7 @@ fn delayed_drivers(sim: &Simulator, id: usize) -> Vec<usize> {
         .enumerate()
         .filter(|(_, e)| {
             matches!(e.item, CombItem::ContAssign { delay, .. } if delay > 0)
-                && e.cold.write_signal_ids.contains(&id)
+                && e.cold.write_signal_ids.contains(&(id as u32))
         })
         .map(|(i, _)| i)
         .collect()
@@ -1994,7 +2031,7 @@ fn set_net_delays(
             .comb_entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.cold.write_signal_ids.contains(&id))
+            .filter(|(_, e)| e.cold.write_signal_ids.contains(&(id as u32)))
             .map(|(i, _)| i)
             .collect();
         if writers.is_empty() {

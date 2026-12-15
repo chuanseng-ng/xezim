@@ -284,6 +284,18 @@ pub struct AssertImmData {
     /// The site's label (§16.5): the statement's own, or the name of the
     /// named block whose sole real statement it is (§9.3.1).
     pub label: Option<Box<str>>,
+    /// #1991 : the function/task-table key that won the inline of
+    /// the callee body this assertion was compiled inside — always the
+    /// WINNER of the two admission attempts (qualified name first, bare
+    /// leaf second), read from `inlining_stack.last()` at the moment the
+    /// `Assertion` arm ran. `None` when the assertion sits directly in a
+    /// compiled block. The runtime resolves the key to the callee's
+    /// DECLARING scope — the same chain the interpreter's
+    /// `subroutine_m_entry` builds — so the report names
+    /// `top.i0.f_bare` / `cpkg.pkg_fn`, not the caller-relative
+    /// `top.f_bare`.
+    #[serde(default)]
+    pub callee: Option<Box<str>>,
     /// The predicate reads register-backed locals (see `FbLocal`): the
     /// two-state bridge cannot re-run the statement — the interpreter would
     /// not see those registers — so its block stays on the four-state VM,
@@ -819,6 +831,17 @@ pub enum Insn {
     /// index and the value are computed in compiled code. Main executor
     /// only: every other executor and lowering treats it like `StmtFallback`.
     StoreDynElem(Box<DynStoreOp>, RegId, RegId),
+    /// Delayed whole-signal write for a pure explicit-`#N` continuous
+    /// assignment (`assign #N sig = expr;`, §10.3.3): the compiled RHS is
+    /// scheduled through the runtime's delayed-update scheduler (inertial
+    /// cancellation + transition selection) at exec time instead of
+    /// committing immediately. Kept last so the persisted method-cache
+    /// discriminants of every earlier variant stay stable. The RHS value's
+    /// width is read from `signal_widths[id]` by `fit_value_to_signal`, so
+    /// no explicit width operand is needed (keeps the enum ≤ 24 bytes).
+    /// Rust store target only — every other executor/optimizer treats it
+    /// as unsupported (falls back to the AST `ContAssign` path).
+    BlockingAssignDelayed(SigId, RegId, u64), // (signal_id, value_reg, delay)
 }
 
 /// The element a `StoreDynElem` writes.
@@ -1000,6 +1023,7 @@ impl Insn {
                 | NbaAssignRangeDyn(..)
                 | NbaAssignBitDyn(..)
                 | BlockingAssign(..)
+                | BlockingAssignDelayed(..)
                 | BlockingAssignRange(..)
                 | BlockingAssignRangeDyn(..)
                 | BlockingAssignBitDyn(..)
@@ -1118,6 +1142,7 @@ impl Insn {
             | LoadSignalRange(a, _, _, _)
             | LoadSignalBit(a, _, _)
             | BlockingAssign(_, a, _)
+            | BlockingAssignDelayed(_, a, _)
             | BlockingAssignRange(_, _, _, a)
             | BlockingAssignString(_, a) => *a += rb,
             LoadSignalRangeDyn(a, _, b, _) => {
@@ -1383,6 +1408,7 @@ pub fn insn_opcode_name(i: &Insn) -> &'static str {
         Insn::LoadArrayElem(..) => "LoadArr",
         Insn::LoadDynElem(..) => "LoadDynElem",
         Insn::BlockingAssign(..) => "Assign",
+        Insn::BlockingAssignDelayed(..) => "AssignDly",
         Insn::BlockingAssignRange(..) => "AssignRng",
         Insn::BlockingAssignRangeDyn(..) => "AssignRngDyn",
         Insn::BlockingAssignBitDyn(..) => "AssignBitDyn",
