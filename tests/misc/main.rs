@@ -458,3 +458,5 @@ mod coverage_db_load;
 mod pla_tasks;
 mod coverage_ignored_transitions;
 mod session_files;
+
+mod block_static_loop_locals;

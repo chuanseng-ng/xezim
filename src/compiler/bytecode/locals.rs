@@ -676,6 +676,110 @@ impl<'a> BytecodeCompiler<'a> {
         })
     }
 
+    /// §6.21: a loop of a process block runs compiled on its own, apart
+    /// from the block around it, so the static locals the block declares
+    /// before it (`logic [31:0] rnd;` in an unnamed `initial`) are not in
+    /// scope there. Bind those the loop uses, for which `live` holds (the
+    /// interpreter keeps the variable in its cell of that name), as the
+    /// carried statics of a compiled block are: the declaration compiled
+    /// without its initializer, the register seeded from the cell, and
+    /// written back by `store_block_statics` after the loop. None when one
+    /// cannot be held in a register; Some(empty) when there is nothing to
+    /// bind or the loop could leave or observe the variable other than
+    /// through the register (`static_cells_fit`).
+    pub fn bind_block_statics(
+        &mut self,
+        preceding: &[Statement],
+        body: &Statement,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Option<Vec<(String, RegId)>> {
+        let scan = self.fb_scan_with(|sc| sc.stmt(body));
+        let used = |n: &str| scan.names.iter().any(|(head, _)| head == n);
+        let mut decls: Vec<Statement> = Vec::new();
+        for s in preceding {
+            let StatementKind::VarDecl {
+                lifetime,
+                declarators,
+                data_type,
+            } = &s.kind
+            else {
+                continue;
+            };
+            if matches!(lifetime, Some(crate::ast::types::Lifetime::Automatic)) {
+                continue;
+            }
+            let picked: Vec<crate::ast::stmt::VarDeclarator> = declarators
+                .iter()
+                .filter(|d| {
+                    let n = d.name.name.as_str();
+                    d.dimensions.is_empty()
+                        && !n.contains('.')
+                        && used(n)
+                        && !self.local_var_regs.contains_key(n)
+                        && live(n)
+                })
+                .map(|d| crate::ast::stmt::VarDeclarator {
+                    init: None,
+                    ..d.clone()
+                })
+                .collect();
+            if !picked.is_empty() {
+                decls.push(Statement::new(
+                    StatementKind::VarDecl {
+                        lifetime: *lifetime,
+                        declarators: picked,
+                        data_type: data_type.clone(),
+                    },
+                    s.span,
+                ));
+            }
+        }
+        let carried: Vec<&crate::ast::stmt::VarDeclarator> = decls
+            .iter()
+            .flat_map(|s| match &s.kind {
+                StatementKind::VarDecl { declarators, .. } => declarators.iter(),
+                _ => [].iter(),
+            })
+            .collect();
+        if carried.is_empty() || !self.static_cells_fit(std::slice::from_ref(body), None, &carried)
+        {
+            return Some(Vec::new());
+        }
+        let mut cells = Vec::new();
+        for s in &decls {
+            let StatementKind::VarDecl {
+                declarators,
+                data_type,
+                ..
+            } = &s.kind
+            else {
+                continue;
+            };
+            if !self.compile_stmt(s) {
+                return None;
+            }
+            for d in declarators {
+                let (reg, default) = self.static_cell_reg(&d.name.name, data_type)?;
+                self.emit(Insn::LoadStaticLocal(
+                    reg,
+                    Box::new((d.name.name.as_str().into(), default)),
+                ));
+                cells.push((d.name.name.clone(), reg));
+            }
+        }
+        Some(cells)
+    }
+
+    /// Write back the statics `bind_block_statics` bound, after the loop.
+    pub fn store_block_statics(&mut self, cells: &[(String, RegId)]) {
+        for (name, reg) in cells {
+            self.emit(Insn::StoreStaticLocal(StoreStaticLocalData::boxed(
+                name.as_str().into(),
+                *reg,
+            )));
+        }
+    }
+
     /// The register a carried static local's compiled declaration bound,
     /// with the declared default; None for a local not held in one plain
     /// register (a string, real, class handle, array or collection).

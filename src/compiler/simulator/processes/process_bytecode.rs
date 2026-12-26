@@ -280,6 +280,7 @@ impl Simulator {
         &mut self,
         pid: usize,
         stmt: &Statement,
+        preceding: &[Statement],
     ) -> bool {
         // No call-frame gate: a process whose own variables were promoted to
         // the signal table has an EMPTY local_stack, and that is fine — there
@@ -407,7 +408,23 @@ impl Simulator {
             );
             let stmt = folded.as_ref().unwrap_or(stmt);
             let feedback = self.stmt_has_comb_feedback(stmt);
-            let ok = !feedback && compiler.compile_stmt(stmt);
+            // §6.21: the static locals the block declares before the loop
+            // live in the interpreter's cell of their name.
+            let frame = self.local_stack.last();
+            let live = |n: &str| {
+                self.signals.contains_key(n)
+                    && !self.signal_name_to_id.contains_key(n)
+                    && frame.is_none_or(|f| !f.contains_key(n))
+            };
+            let cells = if feedback {
+                None
+            } else {
+                compiler.bind_block_statics(preceding, stmt, &live)
+            };
+            let ok = cells.is_some() && compiler.compile_stmt(stmt);
+            if ok && let Some(cells) = &cells {
+                compiler.store_block_statics(cells);
+            }
             if std::env::var_os("XEZIM_PROC_LOOP_STATS").is_some() {
                 eprintln!(
                     "[PROC-LOOP] pid={} span={}..{} compiled={} reason={}",
