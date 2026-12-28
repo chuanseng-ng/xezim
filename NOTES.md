@@ -29,6 +29,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 **Correctness**
 
+- A UPF retention strategy with no save, restore or condition control now reads X on the retained register while its domain is off and returns the power-down value at power-up, as the controlled form already did; it used to freeze the value (IEEE 1801 §6.49, xezim-core#25).
 - Static class queues, arrays and structs of unpacked structs keep the member
   values of their initializers, in plain and parameterized classes, and of
   patterns assigned to them later (§7.2, §8.9, §8.25, §10.9.1, §10.10).
