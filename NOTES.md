@@ -29,6 +29,7 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 **Correctness**
 
+- A UPF power switch's `-ack_port` now drives its acknowledge net from the control ports (it stayed X because the option was parsed and never read) (IEEE 1801 §6.22, xezim-core#28).
 - Static class queues, arrays and structs of unpacked structs keep the member
   values of their initializers, in plain and parameterized classes, and of
   patterns assigned to them later (§7.2, §8.9, §8.25, §10.9.1, §10.10).
