@@ -8,6 +8,13 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Command line** — `XEZIM_FALLBACK_SITES=1` names, once per method, a
+  class method call that runs on the interpreter with no plan or compile
+  decline of its own (`[FALLBACK] call-decline reason=... scope=...`): a
+  `ref` formal whose actual a compiled copy could tell from an alias
+  (§13.5.2), or a type-parameter result bound to a type with no width
+  (§8.25).
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).

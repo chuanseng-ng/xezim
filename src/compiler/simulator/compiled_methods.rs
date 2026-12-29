@@ -3169,6 +3169,7 @@ impl Simulator {
         // without parameters of their own share id 0 whatever they bind
         // (§8.13), so there the answer holds for this object only.
         if pre.is_type_param_result && result_width == 0 {
+            trace_call_decline_once("type-param-result-unsized", cname, method_name);
             if spec_id != 0 {
                 self.compiled_method_skip.insert((cid, mid, spec_id));
             }

@@ -3985,6 +3985,9 @@ impl Simulator {
                             self.refresh_ref_redirect_hot();
                             res
                         } else {
+                            // §13.5.2: a copy-in/copy-out body could tell
+                            // this call's `ref` actuals from true aliases.
+                            trace_call_decline_once("ref-alias-inexact", cname, method_name);
                             None
                         }
                     }
