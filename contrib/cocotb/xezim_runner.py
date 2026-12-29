@@ -15,8 +15,10 @@ Usage::
     runner.build(sources=["dut.sv"], hdl_toplevel="dut", parameters={"W": 8})
     runner.test(hdl_toplevel="dut", test_module="test_dut")
 
-or, without touching the harness, set ``SIM=xezim`` and preload this module
-via ``PYTHONSTARTUP``/``sitecustomize``/``python -m``.
+or, without touching the harness, set ``SIM=xezim`` and put ``preload/``
+beside this file on ``PYTHONPATH``: its ``sitecustomize`` imports this module
+once ``cocotb_tools.runner`` has loaded. ``Makefile.xezim`` (installed with
+``install_makefile.py``) runs ``make SIM=xezim`` testbenches the same way.
 
 xezim has no separate elaboration step — it reads sources at run time — so
 ``build()`` records what a compiling simulator would compile and ``test()``

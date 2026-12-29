@@ -8,6 +8,13 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Command line** — cocotb Makefile-flow testbenches run with
+  `make SIM=xezim` under cocotb 2.0.x and 2.1:
+  `contrib/cocotb/install_makefile.py` installs a stub that includes
+  `contrib/cocotb/Makefile.xezim`. With `contrib/cocotb/preload` on
+  `PYTHONPATH`, a harness that calls `get_runner("xezim")` itself finds the
+  backend without importing `xezim_runner`.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).

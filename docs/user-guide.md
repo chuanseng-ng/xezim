@@ -210,6 +210,40 @@ written; it does not add quotes. In either version, `None` defines a macro
 without a value. See the [runner documentation](../contrib/cocotb/xezim_runner.py)
 for option and parameter-rebuild behavior.
 
+### `get_runner("xezim")` without an import
+
+A harness that calls `get_runner(os.environ["SIM"])` itself, such as a
+`test_*.py` that cocotb's pytest plugin runs, finds the xezim backend only
+once `xezim_runner` is imported. Put `contrib/cocotb/preload` on the path as
+well, and the backend registers itself as soon as `cocotb_tools.runner` loads:
+
+```bash
+export PYTHONPATH="$PWD/contrib/cocotb/preload:$PWD/contrib/cocotb${PYTHONPATH:+:$PYTHONPATH}"
+SIM=xezim python -m pytest test_dut.py
+```
+
+The preload is a `sitecustomize.py`; it runs the next `sitecustomize` on the
+path, so an environment's own one still takes effect.
+
+### Makefile flow (`make SIM=xezim`)
+
+cocotb reads `Makefile.$(SIM)` only from its own installed
+`cocotb_tools/makefiles/simulators/` directory. Install a stub there that
+includes `contrib/cocotb/Makefile.xezim`, once per Python environment:
+
+```bash
+python contrib/cocotb/install_makefile.py           # --remove to uninstall
+export XEZIM_BIN="$PWD/target/release/xezim"
+make SIM=xezim TOPLEVEL_LANG=verilog
+```
+
+The makefile works with cocotb 2.0.x and 2.1. It passes `VERILOG_SOURCES`,
+`VERILOG_INCLUDE_DIRS`, `COMPILE_ARGS`, `EXTRA_ARGS`, `SIM_ARGS`, plusargs
+and the `COCOTB_HDL_TIMEUNIT`/`COCOTB_HDL_TIMEPRECISION` timescale to one
+xezim run; there is no compile step. It also sets up the preload above, so
+test modules can call `get_runner("xezim")`. A design with VHDL sources is
+skipped, as on cocotb's other Verilog-only simulators.
+
 ## VPI assertion integration
 
 Since 0.11.7, VPI clients can discover concurrent assertion objects,
