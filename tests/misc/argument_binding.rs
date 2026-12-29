@@ -142,3 +142,128 @@ endmodule
         sim.output
     );
 }
+
+/// §8.25, §8.7, §13.5: a parameterized class body is checked with the
+/// class each specialization binds to its type parameter, so `T o = new();`
+/// in a specialization with a class whose constructor needs arguments is an
+/// error, as for the direct call. This is the shape of a `uvm_component`
+/// registered with `uvm_object_utils`. The reference simulators reject both
+/// forms.
+#[test]
+fn constructor_arguments_bind_in_class_specializations() {
+    let e = rejected(
+        "class registry #(type T = int);\n\
+           static function T make(); T o = new(); return o; endfunction\n\
+         endclass\n\
+         class c; function new(string name, int x); endfunction endclass\n\
+         module top;\n\
+           initial begin c o = registry#(c)::make(); end\n\
+         endmodule\n",
+    );
+    assert!(
+        e.contains("no actual argument for formal 'name' of 'c::new'")
+            && e.contains("in specialization registry#(T=class c"),
+        "{e}"
+    );
+    let e = rejected(
+        "class obj_registry #(type T = int, string Tname = \"\");\n\
+           static function T create(string name);\n\
+             T obj;\n\
+             if (name == \"\") obj = new(); else obj = new(name);\n\
+             return obj;\n\
+           endfunction\n\
+         endclass\n\
+         class comp;\n\
+           typedef obj_registry#(comp, \"comp\") type_id;\n\
+           function new(string name, comp parent); endfunction\n\
+         endclass\n\
+         module top;\n\
+           initial begin comp c = comp::type_id::create(\"c\"); end\n\
+         endmodule\n",
+    );
+    assert!(
+        e.contains("no actual argument for formal 'parent' of 'comp::new'"),
+        "{e}"
+    );
+}
+
+/// §8.7, §13.5: constructors are not inherited, so a class that extends a
+/// specialization (`extends base#(int)`, as UVM components extend
+/// `uvm_sequencer#(...)`) has its own `new` checked, from outside and from
+/// its own body. The second form is what `uvm_object_utils` expands to on a
+/// component: `T tmp; tmp = new(name);`. The reference simulators reject both.
+#[test]
+fn constructor_arguments_bind_in_classes_extending_specializations() {
+    let e = rejected(
+        "class base #(type T = int);\n\
+           function new(string name, int p); endfunction\n\
+         endclass\n\
+         class d extends base #(int);\n\
+           function new(string name, int p); super.new(name, p); endfunction\n\
+         endclass\n\
+         module top; initial begin d x = new(\"a\"); end endmodule\n",
+    );
+    assert!(
+        e.contains("no actual argument for formal 'p' of 'd::new'"),
+        "{e}"
+    );
+    let e = rejected(
+        "class base #(type T = int);\n\
+           function new(string name, int p); endfunction\n\
+         endclass\n\
+         class comp extends base #(int);\n\
+           function base#(int) create(string name = \"\");\n\
+             comp tmp;\n\
+             if (name == \"\") tmp = new(); else tmp = new(name);\n\
+             return tmp;\n\
+           endfunction\n\
+           function new(string name, int parent); super.new(name, parent); endfunction\n\
+         endclass\n\
+         module top; initial begin comp c = new(\"c\", 0); end endmodule\n",
+    );
+    assert!(
+        e.contains("no actual argument for formal 'parent' of 'comp::new'"),
+        "{e}"
+    );
+}
+
+/// §8.25: specializations whose bound class accepts the call, or that bind
+/// no class, still run.
+#[test]
+fn constructor_calls_in_matching_specializations_run() {
+    let src = r#"
+class registry #(type T = int);
+  static function T make(string n); T o = new(n); return o; endfunction
+endclass
+class box #(type T = int);
+  T v;
+endclass
+class obj;
+  string name;
+  function new(string name = "anon"); this.name = name; endfunction
+endclass
+class sub extends box #(int);
+  int k;
+  function new(int k = 4); this.k = k; endfunction
+  function sub dup(); sub s; s = new(); return s; endfunction
+endclass
+module top;
+  typedef registry#(obj) obj_reg;
+  initial begin
+    obj o = obj_reg::make("x");
+    obj p = registry#(obj)::make("y");
+    box #(int) b = new;
+    sub s = new;
+    b.v = 3;
+    s = s.dup();
+    $display("A|%s %s %0d %0d", o.name, p.name, b.v, s.k);
+  end
+endmodule
+"#;
+    let sim = simulate(src, 10).expect("legal constructor calls in specializations");
+    assert!(
+        sim.output.iter().any(|o| o.message == "A|x y 3 4"),
+        "{:?}",
+        sim.output
+    );
+}
