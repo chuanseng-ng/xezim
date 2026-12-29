@@ -3,6 +3,7 @@
 mod bounded_class_queues;
 mod vcd_queue_pop_front_fast_path;
 mod struct_copy_selector;
+mod static_class_queue_struct_member_copy;
 
 mod array_element_collection;
 mod array_element_selects;
