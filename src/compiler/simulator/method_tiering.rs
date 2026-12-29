@@ -88,10 +88,17 @@ pub(super) fn method_trace_enabled() -> bool {
 /// compile decline of its own (`[FALLBACK] call-decline reason=... scope=
 /// class.method`). Without it the hottest interpreted UVM methods, such as
 /// `uvm_callbacks::get_first` with its `ref int itr`, left no trace at all.
+/// The check is inlined; only a traced run pays the call.
+#[inline]
 pub(super) fn trace_call_decline_once(reason: &str, cname: &str, method_name: &str) {
-    if !method_trace_enabled() {
-        return;
+    if method_trace_enabled() {
+        print_call_decline_once(reason, cname, method_name);
     }
+}
+
+#[cold]
+#[inline(never)]
+fn print_call_decline_once(reason: &str, cname: &str, method_name: &str) {
     static SEEN: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
     let key = format!("{reason} scope={cname}.{method_name}");
