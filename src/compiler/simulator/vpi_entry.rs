@@ -1631,6 +1631,13 @@ pub(crate) extern "C" fn vpi_handle_by_name(
         .to_string_lossy()
         .trim()
         .to_string();
+    // §5.6.1: an escaped segment names the object in the spelling the model
+    // gives it, with its terminating space restored after the trim.
+    let full_name = if full_name.contains('\\') {
+        vpi_model::canonical_escaped_path(&full_name)
+    } else {
+        full_name
+    };
 
     try_active_sim("vpi_handle_by_name", |sim| {
         // VPI object model (vpi_model.rs): every declared object, scope and

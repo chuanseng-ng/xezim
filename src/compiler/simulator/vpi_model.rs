@@ -1285,7 +1285,7 @@ impl VpiModel {
                 return None;
             }
             if let Some((g, v)) = self.genvars.get(&s) {
-                if g == name {
+                if vpi_ident(g) == name {
                     return Some(*v);
                 }
             }
@@ -2822,10 +2822,11 @@ impl<'a> Builder<'a> {
         ctx: &Ctx,
     ) -> u32 {
         let scope_full = self.m.scopes[ctx.scope as usize].full.clone();
+        let vname = vpi_ident(&name.name).into_owned();
         let full = if self.m.scopes[ctx.scope as usize].kind == SKind::Package {
-            format!("{}{}", scope_full, name.name)
+            format!("{}{}", scope_full, vname)
         } else {
-            format!("{}.{}", scope_full, name.name)
+            format!("{}.{}", scope_full, vname)
         };
         let mut flat = Self::flat_name(ctx, &name.name);
         let mut sig = self.storage(&flat, &t);
@@ -2909,7 +2910,7 @@ impl<'a> Builder<'a> {
         let o = self.m.add_obj(
             MObj {
                 type_code: ty,
-                name: name.name.clone(),
+                name: vname,
                 full: full.clone(),
                 scope: ctx.scope,
                 parent: NONE,
@@ -3245,9 +3246,9 @@ impl<'a> Builder<'a> {
         let sc = &self.m.scopes[ctx.scope as usize];
         let is_pkg = sc.kind == SKind::Package;
         let full = if is_pkg {
-            format!("{}{}", sc.full, a.name.name)
+            format!("{}{}", sc.full, vpi_ident(&a.name.name))
         } else {
-            format!("{}.{}", sc.full, a.name.name)
+            format!("{}.{}", sc.full, vpi_ident(&a.name.name))
         };
         if self.m.by_name(&full).is_some() {
             return;
@@ -3291,7 +3292,7 @@ impl<'a> Builder<'a> {
         self.m.add_obj(
             MObj {
                 type_code: c::PARAMETER,
-                name: a.name.name.clone(),
+                name: vpi_ident(&a.name.name).into_owned(),
                 full,
                 scope: ctx.scope,
                 parent: NONE,
@@ -3932,7 +3933,7 @@ impl<'a> Builder<'a> {
             conns.is_some_and(|(cs, _)| cs.iter().any(|c| matches!(c, PortConnection::Wildcard)));
         for (i, pname) in names.iter().enumerate() {
             let decl = decls.iter().find(|d| d.name == *pname);
-            let full = format!("{}.{}", scope_full, pname);
+            let full = format!("{}.{}", scope_full, vpi_ident(pname));
             let low = match self.m.by_name(&full) {
                 Some(MRef::Obj(o)) => o,
                 _ => NONE,
@@ -4001,7 +4002,7 @@ impl<'a> Builder<'a> {
             let po = self.m.add_obj(
                 MObj {
                     type_code: c::PORT,
-                    name: pname.to_string(),
+                    name: vpi_ident(pname).into_owned(),
                     full: full.clone(),
                     scope: ctx.scope,
                     parent: NONE,
@@ -5155,7 +5156,7 @@ fn expr_handle(m: &mut VpiModel, sim: &mut Simulator, o: u32) -> VpiHandle {
 fn ident_path(h: &HierarchicalIdentifier) -> String {
     h.path
         .iter()
-        .map(|s| s.name.name.as_str())
+        .map(|s| vpi_ident(&s.name.name))
         .collect::<Vec<_>>()
         .join(".")
 }
@@ -5172,7 +5173,7 @@ fn flatten_in_place(m: &VpiModel, scope: u32, e: &mut Expression) {
     // A genvar of an enclosing generate loop is the loop element's index.
     if let ExprKind::Ident(h) = &e.kind {
         if h.root.is_none() && h.path.len() == 1 && h.path[0].selects.is_empty() {
-            if let Some(v) = m.genvar_value(scope, &h.path[0].name.name) {
+            if let Some(v) = m.genvar_value(scope, &vpi_ident(&h.path[0].name.name)) {
                 e.kind = ExprKind::Number(Box::new(NumberLiteral::Integer {
                     size: None,
                     signed: true,
@@ -5226,7 +5227,9 @@ fn flatten_in_place(m: &VpiModel, scope: u32, e: &mut Expression) {
                         scoped: false,
                     }];
                 }
-            } else if let Some(flat) = flat_of(m.resolve_name(scope, &h.path[0].name.name)) {
+            } else if let Some(flat) =
+                flat_of(m.resolve_name(scope, &vpi_ident(&h.path[0].name.name)))
+            {
                 h.path[0].name.name = flat;
             } else {
                 return;
@@ -5399,6 +5402,58 @@ pub(super) fn put_timeunit(sim: &mut Simulator, h: &VpiHandle) -> i32 {
                 sim.reported_timescale_exp(&inst.def_name).0
             })
     })
+}
+
+/// §5.6, §5.6.1: a declared name as VPI spells it. The parser keeps an
+/// escaped identifier without its backslash and terminating white space; a
+/// name that is not a legal simple identifier must have been written escaped,
+/// and `vpiName`, `vpiFullName` and `vpi_handle_by_name` use the escaped form
+/// (`\weird.signal[1] `), as the reference simulators do. `\cpu3 ` is the same
+/// identifier as `cpu3` and keeps its plain spelling.
+pub(super) fn vpi_ident(name: &str) -> std::borrow::Cow<'_, str> {
+    let simple = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if simple || name.is_empty() {
+        std::borrow::Cow::Borrowed(name)
+    } else {
+        std::borrow::Cow::Owned(format!("\\{name} "))
+    }
+}
+
+/// The identifier `vpi_ident` spelled `name` from.
+fn vpi_unescaped(name: &str) -> &str {
+    name.strip_prefix('\\')
+        .and_then(|n| n.strip_suffix(' '))
+        .unwrap_or(name)
+}
+
+/// A `vpi_handle_by_name` path with each escaped segment in the spelling
+/// `vpi_ident` gives it (§5.6.1, §23.6): `top.\bus$x ` becomes `top.bus$x`,
+/// and an escaped final segment whose terminating space the caller trimmed
+/// gets it back.
+pub(super) fn canonical_escaped_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len() + 1);
+    let mut rest = path;
+    let mut at_segment_start = true;
+    while let Some(c) = rest.chars().next() {
+        if c == '\\' && at_segment_start {
+            let body = &rest[1..];
+            let end = body.find(char::is_whitespace).unwrap_or(body.len());
+            out.push_str(&vpi_ident(&body[..end]));
+            rest = body[end..].trim_start();
+            at_segment_start = false;
+            continue;
+        }
+        out.push(c);
+        at_segment_start = c == '.';
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 /// A bit or element handle (`w[3]`, `mem[1]`): its base object and index.
@@ -5977,7 +6032,7 @@ fn obj_rel(
                 };
                 if let ExprKind::Ident(hi) = &expr.kind {
                     if hi.path.len() == 1 && hi.path[0].selects.is_empty() {
-                        if let Some(r) = m.resolve_name(scope, &hi.path[0].name.name) {
+                        if let Some(r) = m.resolve_name(scope, &vpi_ident(&hi.path[0].name.name)) {
                             return out(Some(ref_handle(m, sim, r)));
                         }
                     }
@@ -6590,7 +6645,7 @@ fn obj_iter(
                         if let OData::Port(p) = &m.objs[x as usize].d {
                             if p.high != NONE {
                                 if let OData::Expr(ed) = &m.objs[p.high as usize].d {
-                                    if expr_names(&ed.expr, &name)
+                                    if expr_names(&ed.expr, vpi_unescaped(&name))
                                         && m.resolve_name(ed.scope, &name) == Some(MRef::Obj(o))
                                     {
                                         hits.push(x);

@@ -8,6 +8,13 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — VPI names an escaped identifier with its backslash and
+  terminating space, as in `top.\weird.signal[1] `, and
+  `vpi_handle_by_name` finds variables, nets, ports and parameters by that
+  name (§5.6.1, §38.21). Before, the lookup returned NULL and iteration
+  reported the bare `weird.signal[1]`, so cocotb could not find the signal
+  it had just listed.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
