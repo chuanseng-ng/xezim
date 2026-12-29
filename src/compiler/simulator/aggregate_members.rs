@@ -5277,11 +5277,15 @@ impl Simulator {
                 let (base, indices) = Self::split_row_selects(e);
                 // §8.9: a static fixed array of structs keeps its elements in
                 // the class-qualified store (`C::sarr[k].<m>`), which a bare
-                // `sarr[k]` in a method names too.
+                // `sarr[k]` in a method names too. A static queue or dynamic
+                // array of structs in a class whose name is unique is stored
+                // under its bare name (`m_uvm_applied_cl_sev`), like an
+                // associative one, so `q[i].args` copies the member queue
+                // whole (§7.10, §8.9; #63).
                 let is_struct_collection = |sim: &Self, key: &str| {
                     Self::class_storage_owner(key).is_some()
                         || key.contains("::")
-                        || (sim.is_associative_array(key)
+                        || ((sim.is_associative_array(key) || sim.has_dynamic_array(key))
                             && sim.queue_elem_struct_cow(key).is_some())
                 };
                 let mut key = self
