@@ -83,6 +83,29 @@ pub(super) fn method_trace_enabled() -> bool {
     })
 }
 
+/// `XEZIM_FALLBACK_SITES`: name, once per method and reason, a call that the
+/// compiled-method tier hands back to the interpreter without a plan or
+/// compile decline of its own (`[FALLBACK] call-decline reason=... scope=
+/// class.method`). Without it the hottest interpreted UVM methods, such as
+/// `uvm_callbacks::get_first` with its `ref int itr`, left no trace at all.
+pub(super) fn trace_call_decline_once(reason: &str, cname: &str, method_name: &str) {
+    if !method_trace_enabled() {
+        return;
+    }
+    static SEEN: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let key = format!("{reason} scope={cname}.{method_name}");
+    if SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap()
+        .insert(key.clone())
+    {
+        use crate::log_eprintln as eprintln;
+        eprintln!("[FALLBACK] call-decline reason={key}");
+    }
+}
+
 /// class-perf ADAPTIVE tiering: with the gate on, a method body is compiled
 /// only once it has been CALLED *(cid, mid)* this many times
 /// (`XEZIM_METHOD_TIER`). "Adaptive" here is two structural properties, not
