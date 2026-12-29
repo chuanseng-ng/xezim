@@ -785,3 +785,18 @@ fn dpi_open_array_struct_member_writeback_test() {
         "tests/dpi/open_array_struct_member.sv",
     );
 }
+
+/// §5.6.1, §38.21: VPI spells an escaped identifier with its backslash and
+/// terminating space (`top.\weird.signal[1] `), and `vpi_handle_by_name`
+/// finds variables, ports and parameters by that name, absolute or relative
+/// to a scope. See tests/dpi/vpi_escaped_names.c.
+#[test]
+fn vpi_escaped_identifiers_by_name() {
+    let so = compile_dpi_lib("tests/dpi/vpi_escaped_names.c", "vpi_escaped_names");
+    let log = run_xezim_with_vpi_timeout(&so, "tests/dpi/vpi_escaped_names.sv", 60);
+    assert!(
+        log.contains("RESULT: PASSED") && log.contains("SV checks done") && !log.contains("FAIL"),
+        "vpi_escaped_names reported failures:\n{}",
+        log
+    );
+}
