@@ -8,6 +8,12 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — A queue member of a struct element of a class's static
+  queue or dynamic array (`b = C::q[i].args`, `string a[$] = q[i].args;` in
+  a method) copies whole. Before, the copy was empty, or held one element
+  for a dynamic array (§7.10, §8.9). UVM 1.2's `+uvm_set_severity` and
+  `+uvm_set_action` read their settings this way and now take effect.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
