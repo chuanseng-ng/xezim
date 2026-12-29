@@ -785,3 +785,18 @@ fn dpi_open_array_struct_member_writeback_test() {
         "tests/dpi/open_array_struct_member.sv",
     );
 }
+
+/// §6.11.2, §38.34: x and z bits that `vpi_put_value` writes into a 2-state
+/// object become 0, in vector, string and scalar formats and for immediate,
+/// inertial, transport and force writes; a `logic` keeps them. See
+/// tests/dpi/vpi_two_state_put.c.
+#[test]
+fn vpi_two_state_put_clears_xz() {
+    let so = compile_dpi_lib("tests/dpi/vpi_two_state_put.c", "vpi_two_state_put");
+    let log = run_xezim_with_vpi_timeout(&so, "tests/dpi/vpi_two_state_put.sv", 60);
+    assert!(
+        log.contains("RESULT: PASSED") && log.contains("SV checks done") && !log.contains("FAIL"),
+        "vpi_two_state_put reported failures:\n{}",
+        log
+    );
+}

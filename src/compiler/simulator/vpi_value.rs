@@ -835,6 +835,12 @@ pub unsafe extern "C" fn vpi_put_value(
                 return std::ptr::null_mut();
             }
         };
+        // §6.11.2: x and z bits written to a 2-state object become 0.
+        let value = if vpi_api::cell_two_state(sim, sig_id) {
+            value.to_two_state()
+        } else {
+            value
+        };
         // §38.34 lets a net's drivers take a deposit back. A testbench
         // modelling a board pin deposits onto an `inout` pad and expects the
         // level to survive while the design drives the other bits of the same
@@ -975,6 +981,13 @@ pub(super) fn deposit(sim: &mut Simulator, sig_id: usize, value: Value) {
 
 fn deposit_target(sim: &mut Simulator, target: PutTarget, value: Value, sticky: bool) -> bool {
     let sig_id = target.id;
+    // §6.11.2: a 2-state object cannot hold x or z; a deposit from C code,
+    // scheduled or immediate, converts those bits to 0.
+    let value = if vpi_api::cell_two_state(sim, sig_id) {
+        value.to_two_state()
+    } else {
+        value
+    };
     let (value, contribution) = match target.slice {
         Some(_) => {
             let Some(spliced) = target.splice(sim, value.clone()) else {
