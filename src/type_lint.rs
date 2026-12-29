@@ -272,6 +272,24 @@ fn same_class_base(a: &str, b: &str, names: &HashMap<String, usize>) -> bool {
 
 /// `n` names a DIFFERENT EXPLICIT `#(...)` specialization of the same base
 /// class (the LHS target `n` carries a specialization tag).
+/// `a, b#(c, d), (e, f)` → `["a", " b#(c, d)", " (e, f)"]`.
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0i32, 0usize, Vec::new());
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
 fn is_tagged_class(n: &str) -> bool {
     n.contains(SPEC_TAG)
 }
@@ -408,6 +426,8 @@ struct ClassInfo {
     base: Option<String>,
     /// Parameterized, or extends a specialization: identity is not the name.
     param: bool,
+    /// Has `#(...)` parameters of its own (its members' types may be open).
+    own_params: bool,
     interface: bool,
     props: HashMap<String, Ty>,
     types: HashMap<String, Ty>,
@@ -554,6 +574,16 @@ struct Ck<'a> {
     /// is the bound pattern's, not the outer symbol's.
     cond_binds: HashSet<String>,
     errs: Vec<String>,
+    /// §8.25: specializations seen in this body whose type parameters are
+    /// bound to classes, as (class name, [(type parameter, bound type)]).
+    /// The bodies of parameterized classes are otherwise not walked, so a
+    /// `T o = new();` in them is checked again for each such binding.
+    specs: Vec<(String, Vec<(String, Ty)>)>,
+    /// While walking a parameterized class for one specialization, the
+    /// specialization's text: only constructor-call errors are reported.
+    spec_mode: Option<String>,
+    /// Inside `check_ctor_call`.
+    in_ctor_check: bool,
 }
 
 impl<'a> Ck<'a> {
@@ -586,6 +616,9 @@ impl<'a> Ck<'a> {
             read_packages: std::cell::Cell::new(false),
             cond_binds: HashSet::default(),
             errs: Vec::new(),
+            specs: Vec::new(),
+            spec_mode: None,
+            in_ctor_check: false,
         }
     }
 
@@ -1650,6 +1683,7 @@ impl<'a> Ck<'a> {
         ClassInfo {
             base,
             param: !c.params.is_empty() || c.extends.as_ref().is_some_and(|e| !e.args.is_empty()),
+            own_params: !c.params.is_empty(),
             interface: c.is_interface,
             props,
             types,
@@ -1815,7 +1849,128 @@ impl<'a> Ck<'a> {
                 self.check_type_actual(actual);
             }
         }
+        let mut bindings = Vec::new();
+        for (i, actual) in args.iter().enumerate() {
+            let (param, actual) = match &actual.kind {
+                ExprKind::NamedArg(na) => match na.expr.as_deref() {
+                    Some(v) => (params.iter().find(|p| p.name == na.name.name), v),
+                    None => continue,
+                },
+                _ => (params.get(i), actual),
+            };
+            if let Some(p) = param.filter(|p| p.is_type)
+                && let Some(t) = self.class_type_actual(actual)
+            {
+                bindings.push((p.name.clone(), t));
+            }
+        }
+        self.record_spec(name, bindings);
         self.check_extends_type_param(name, args, &params);
+    }
+
+    /// §8.25: the class a type-parameter actual names, when it names one
+    /// directly (`c`, `pkg::c`, or a typedef of one). Reports nothing.
+    fn class_type_actual(&mut self, actual: &Expression) -> Option<Ty> {
+        let names: Vec<String> = match &actual.kind {
+            ExprKind::Ident(h)
+                if h.root.is_none() && h.path.iter().all(|s| s.selects.is_empty()) =>
+            {
+                h.path.iter().map(|s| s.name.name.clone()).collect()
+            }
+            ExprKind::TypeLiteral(dt) => match dt.as_ref() {
+                DataType::TypeReference {
+                    name,
+                    type_args,
+                    dimensions,
+                    ..
+                } if type_args.is_empty() && dimensions.is_empty() => {
+                    let mut path: Vec<String> =
+                        name.scopes.iter().map(|s| s.name.name.clone()).collect();
+                    path.push(name.name.name.clone());
+                    path
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        self.class_type_named(&names)
+    }
+
+    fn class_type_named(&mut self, names: &[String]) -> Option<Ty> {
+        let t = match names {
+            [n] => {
+                if self.enclosing_type_param(n) {
+                    return None;
+                }
+                match self.lookup_type(n) {
+                    Some(t) => t,
+                    None if self.is_class_name(n) => Ty::Class(n.as_str().into()),
+                    None => return None,
+                }
+            }
+            _ => self.scoped_type(names)?,
+        };
+        matches!(&t, Ty::Class(c) if !is_tagged_class(c)).then_some(t)
+    }
+
+    fn record_spec(&mut self, class: &str, bindings: Vec<(String, Ty)>) {
+        if self.spec_mode.is_some() || bindings.is_empty() {
+            return;
+        }
+        if !self.specs.iter().any(|(c, b)| c == class && *b == bindings) {
+            self.specs.push((class.to_string(), bindings));
+        }
+    }
+
+    /// `C#(x, y)::member` written as an expression keeps its arguments as
+    /// text; record the ones that are plain (possibly `::`-scoped) names.
+    fn record_expr_specs(&mut self, e: &Expression) {
+        if self.spec_mode.is_some() {
+            return;
+        }
+        let mut found: Vec<(String, String)> = Vec::new();
+        visit_expr(e, &mut |x| {
+            if let ExprKind::Specialization(s) = &x.kind
+                && let ExprKind::Ident(h) = &s.base.kind
+                && h.root.is_none()
+                && h.path.iter().all(|p| p.selects.is_empty())
+            {
+                let name: Vec<&str> = h.path.iter().map(|p| p.name.name.as_str()).collect();
+                found.push((name.join("::"), s.type_args_text.clone()));
+            }
+        });
+        for (class, text) in found {
+            let Some(params) = self.class(&class).map(|c| c.params.clone()) else {
+                continue;
+            };
+            let mut bindings = Vec::new();
+            for (i, arg) in split_top_level_commas(&text).into_iter().enumerate() {
+                let arg = arg.trim();
+                let (param, arg) = match arg.strip_prefix('.') {
+                    Some(named) => match named.split_once('(') {
+                        Some((n, v)) => (
+                            params.iter().find(|p| p.name == n.trim()),
+                            v.trim().trim_end_matches(')').trim(),
+                        ),
+                        None => continue,
+                    },
+                    None => (params.get(i), arg),
+                };
+                let is_name = !arg.is_empty()
+                    && arg.split("::").all(|s| {
+                        !s.is_empty() && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+                    });
+                if let Some(p) = param.filter(|p| p.is_type)
+                    && is_name
+                {
+                    let names: Vec<String> = arg.split("::").map(str::to_string).collect();
+                    if let Some(t) = self.class_type_named(&names) {
+                        bindings.push((p.name.clone(), t));
+                    }
+                }
+            }
+            self.record_spec(&class, bindings);
+        }
     }
 
     /// §8.25: `class D4 #(type P = int) extends P;` — extending a TYPE
@@ -2920,6 +3075,11 @@ impl<'a> Ck<'a> {
     }
 
     fn report(&mut self, span: Span, msg: String) {
+        let msg = match &self.spec_mode {
+            None => msg,
+            Some(_) if !self.in_ctor_check => return,
+            Some(spec) => format!("{msg} (in specialization {spec}, IEEE 1800-2023 §8.25)"),
+        };
         let loc = xezim_core::elaborate::span_location_of(self.elab, span, &self.owner);
         self.errs.push(match loc {
             Some(l) => format!("{l}: {msg}"),
@@ -3811,7 +3971,10 @@ impl<'a> Ck<'a> {
     /// formals, unless it extends a class, where `extends B(default)` (§8.17)
     /// would give it the base's.
     fn check_ctor_call(&mut self, c: &str, rhs: &Expression) {
-        let Some(ci) = self.chain(c).and_then(|ch| ch.first().cloned()) else {
+        // Only `c`'s own entry matters, so a class that extends a
+        // specialization (`extends base#(int)`, as every UVM component does)
+        // is checked too; only a parameterized `c` itself is skipped.
+        let Some(ci) = self.class(c).filter(|ci| !ci.own_params).cloned() else {
             return;
         };
         if ci.interface {
@@ -3830,10 +3993,13 @@ impl<'a> Ck<'a> {
             ExprKind::Call(bx_call1) => { let args = &bx_call1.args; args },
             _ => &[],
         };
+        let saved = std::mem::replace(&mut self.in_ctor_check, true);
         self.check_call(&format!("{c}::new"), &sig, args, rhs.span);
+        self.in_ctor_check = saved;
     }
 
     fn walk_expr(&mut self, e: &Expression) {
+        self.record_expr_specs(e);
         self.check_const_selects(e);
         self.check_struct_members(e);
         self.check_operands(e);
@@ -6204,6 +6370,48 @@ impl<'a> Ck<'a> {
         if !c.params.is_empty() {
             return;
         }
+        self.walk_class_body(c, &[]);
+    }
+
+    /// §8.25: walk parameterized class `c` once per recorded specialization
+    /// that binds its type parameters to classes, reporting only the
+    /// constructor calls those bindings make illegal (§8.7, §13.5).
+    fn walk_class_specializations(
+        &mut self,
+        c: &ClassDeclaration,
+        specs: &[(String, Vec<(String, Ty)>)],
+    ) {
+        if c.params.is_empty() {
+            return;
+        }
+        let name = c.name.name.as_str();
+        for (class, bindings) in specs {
+            if class_base(class.rsplit("::").next().unwrap_or(class)) != name {
+                continue;
+            }
+            self.push();
+            for p in &c.params {
+                self.declare_param(p);
+            }
+            let label = format!(
+                "{name}#({})",
+                bindings
+                    .iter()
+                    .map(|(p, t)| format!("{p}={}", t.describe()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            let saved = self.spec_mode.replace(label);
+            self.walk_class_body(c, bindings);
+            self.spec_mode = saved;
+            self.pop();
+        }
+    }
+
+    /// `bindings`: the type parameters a specialization binds to classes.
+    /// They go in the body's own scope, as a parameterized class has no
+    /// chain and its scope is opaque (every other name is unknown).
+    fn walk_class_body(&mut self, c: &ClassDeclaration, bindings: &[(String, Ty)]) {
         let name = c.name.name.as_str();
         let mut scope = Scope::default();
         match self.chain(name) {
@@ -6218,7 +6426,18 @@ impl<'a> Ck<'a> {
                     }
                 }
             }
-            None => scope.opaque = true,
+            None => {
+                scope.opaque = true;
+                // An opaque scope (the class extends a specialization) still
+                // knows its own name: `T tmp; tmp = new(name);` in
+                // `uvm_object_utils(T)` is checked against T's constructor.
+                if c.params.is_empty() && self.is_class_name(name) {
+                    scope.types.insert(name.to_string(), Ty::Class(name.into()));
+                }
+            }
+        }
+        for (p, t) in bindings {
+            scope.types.insert(p.clone(), t.clone());
         }
         self.stack.push(Layer::Own(scope));
         for it in &c.items {
@@ -6988,6 +7207,7 @@ pub(crate) fn check_with_selection(
 
     // Phase 3: walk every body.
     let mut errs = Vec::new();
+    let mut specs: Vec<(String, Vec<(String, Ty)>)> = Vec::new();
     let env = || Env {
         class_names: &class_names,
         packages: &packages,
@@ -7082,6 +7302,97 @@ pub(crate) fn check_with_selection(
             _ => continue,
         }
         errs.append(&mut ck.errs);
+        for s in std::mem::take(&mut ck.specs) {
+            if !specs.contains(&s) {
+                specs.push(s);
+            }
+        }
+    }
+
+    // Phase 4 (§8.25): the body of a parameterized class, walked in the scope
+    // that declares it, once for each specialization that binds a type
+    // parameter to a class, so `T o = new();` is checked against that class's
+    // constructor (§8.7, §13.5).
+    if !specs.is_empty() {
+        let wanted: HashSet<&str> = specs
+            .iter()
+            .map(|(c, _)| class_base(c.rsplit("::").next().unwrap_or(c)))
+            .collect();
+        fn spec_classes<'d>(
+            items: &'d [ModuleItem],
+            wanted: &HashSet<&str>,
+            out: &mut Vec<&'d ClassDeclaration>,
+        ) {
+            for it in items {
+                match it {
+                    ModuleItem::ClassDeclaration(c) if wanted.contains(c.name.name.as_str()) => {
+                        out.push(c)
+                    }
+                    ModuleItem::GenerateRegion(g) => spec_classes(&g.items, wanted, out),
+                    _ => {}
+                }
+            }
+        }
+        for d in defs {
+            let mut ck;
+            let mut found: Vec<&ClassDeclaration> = Vec::new();
+            macro_rules! design_unit {
+                ($m:expr) => {{
+                    let m = $m;
+                    spec_classes(&m.items, &wanted, &mut found);
+                    if found.is_empty() {
+                        continue;
+                    }
+                    ck = Ck::new(env(), elab, &m.name.name);
+                    ck.spec_mode = Some(String::new());
+                    ck.default_auto = m.lifetime == Some(Lifetime::Automatic);
+                    ck.params_fixed = params_fixed_for(&m.name.name);
+                    ck.outside_hierarchy = outside_hierarchy(&m.name.name);
+                    ck.push();
+                    for p in &m.params {
+                        ck.declare_param(p);
+                    }
+                    ck.declare_ansi_ports(&m.ports);
+                    ck.declare_items(&m.items);
+                }};
+            }
+            match d {
+                SourceDefinition::Module(m) => design_unit!(m),
+                SourceDefinition::Interface(m) => design_unit!(m),
+                SourceDefinition::Program(m) => design_unit!(m),
+                SourceDefinition::Package(p) => {
+                    for it in &p.items {
+                        if let PackageItem::Class(c) = it
+                            && wanted.contains(c.name.name.as_str())
+                        {
+                            found.push(c);
+                        }
+                    }
+                    if found.is_empty() {
+                        continue;
+                    }
+                    ck = Ck::new(env(), elab, &p.name.name);
+                    ck.spec_mode = Some(String::new());
+                    ck.default_auto = p.lifetime == Some(Lifetime::Automatic);
+                    ck.push();
+                    declare_package_items(&mut ck, &p.items);
+                }
+                SourceDefinition::Class(c) if wanted.contains(c.name.name.as_str()) => {
+                    ck = Ck::new(env(), elab, &c.name.name);
+                    ck.spec_mode = Some(String::new());
+                    found.push(c);
+                }
+                _ => continue,
+            }
+            for c in found {
+                ck.walk_class_specializations(c, &specs);
+            }
+            for e in ck.errs {
+                if !errs.contains(&e) {
+                    errs.push(e);
+                }
+            }
+        }
     }
     errs
 }

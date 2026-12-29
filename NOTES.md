@@ -8,6 +8,14 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — A `new()` call inside a parameterized class is checked
+  against the constructor of each class a specialization binds to its type
+  parameter: `T o = new();` with a class whose constructor needs arguments
+  is an error, as the direct call already was (§8.25, §8.7, §13.5). A class
+  that extends a specialization (`extends base#(int)`) now has its own
+  constructor calls checked too; before, they were skipped. Together these
+  catch a `uvm_component` registered with `uvm_object_utils`.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
