@@ -44,6 +44,7 @@ mod array_concat_call_item_2249;
 mod compiled_method_member_array_compare;
 mod compiled_method_static_locals;
 mod static_local_init_once;
+mod ctor_initializers_after_implicit_base;
 mod class_param_default_scope;
 mod foreach_parameterized_class_scope;
 mod foreach_variable_is_int;
