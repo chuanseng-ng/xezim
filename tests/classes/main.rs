@@ -592,6 +592,7 @@ mod review_randomize_rollback;
 mod bare_self_reference_typedef_spec;
 
 mod compiled_call_actual_width;
+mod fallback_sites_call_declines;
 
 mod null_handle_method_call_532;
 
