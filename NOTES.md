@@ -8,6 +8,12 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — A static property of a class declared in a module, whose
+  initializer constructs an object or calls a function, runs after the
+  package variable initializers it reads (§6.8, §26.3). The UVM 1.2 example
+  `phases/timeout` no longer reads a null `uvm_cmdline_proc` and ends with
+  its expected `TIMEOUT` fatal.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).

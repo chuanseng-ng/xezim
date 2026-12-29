@@ -1156,141 +1156,20 @@ impl Simulator {
                     .collect::<Vec<_>>()
             })
             .collect();
-        // §6.8 / §8.9: a package class is listed under `pkg::C` and `C`.
-        // Its initializer runs once, and every spelling's cell holds the
-        // result. Keyed by declaration (name, property, initializer span) so
-        // cached designs, which rebuild separate Arcs, dedupe too.
-        let decl_of =
-            |classes: &HashMap<String, Arc<crate::compiler::elaborate::ElaboratedClass>>,
-             cn: &String,
-             prop: &String,
-             init: &Expression| {
-                let name = classes
-                    .get(cn)
-                    .map_or_else(|| cn.clone(), |cd| cd.name.clone());
-                (
-                    name,
-                    prop.clone(),
-                    init.span.start as usize,
-                    init.span.end as usize,
-                )
-            };
-        let mut spellings: HashMap<(String, String, usize, usize), Vec<String>> =
-            HashMap::default();
-        for (cn, prop, init) in &static_call_inits {
-            spellings
-                .entry(decl_of(&self.module.classes, cn, prop, init))
-                .or_default()
-                .push(cn.clone());
-        }
-        for (cn, prop, init) in static_call_inits {
-            let decl = decl_of(&self.module.classes, &cn, &prop, &init);
-            let Some(names) = spellings.remove(&decl) else {
-                continue;
-            };
-            // Run under the class's own name when it is registered: other
-            // static cells the initializer writes (`m_policy_names[...]` in
-            // uvm_reg_field) are read through that spelling.
-            let cn = if names.contains(&decl.0) { decl.0 } else { cn };
-            // A parameterized class's static initializers must NOT run here
-            // with no active specialization (`current_spec` is None at
-            // startup). Doing so collapses every value specialization
-            // (e.g. `special_comp#(1)` and `#(2)`) onto ONE bare-typedef
-            // typeid, because the class-local typedef
-            // `typedef special_comp#(N) special_comp_type;` cannot resolve
-            // its value parameter `N` without a spec. Instead, these run
-            // per-specialization via `ensure_spec_statics`, triggered when
-            // each specialization is first instantiated (see
-            // `instantiate_class_with_type_args`).
-            if self.class_is_parameterized(&cn) {
-                continue;
-            }
-            if self.initialize_static_struct(&cn, &prop, &init) {
-                continue;
-            }
-            // A STATIC mailbox/semaphore with `= new()` (e.g. class
-            // `static mailbox m_box = new();`) must be allocated as a
-            // real container — eval_expr of bare new() doesn't create one, so
-            // try_put/get silently fail.
-            let cont_kind = self
-                .module
-                .classes
-                .get(&cn)
-                .and_then(|cd| cd.properties.get(&prop))
-                .and_then(|s| s.type_name.as_deref())
-                .and_then(|t| self.builtin_container_kind(t));
-            let (is_new, ctor_args): (bool, Vec<Expression>) = match &init.kind {
-                ExprKind::Call(bx_call)
-                    if matches!(&bx_call.func.kind, ExprKind::Ident(h)
-                        if h.path.len() == 1 && h.path[0].name.name == "new") =>
-                {let (_func, args) = (&bx_call.func, &bx_call.args);
-                    (true, args.clone())
-                }
-                ExprKind::Ident(h) if h.path.len() == 1 && h.path[0].name.name == "new" => {
-                    (true, Vec::new())
-                }
-                _ => (false, Vec::new()),
-            };
-            // Seed before evaluating: a constructor or initializer function
-            // can read this static while it still holds its default. Unseeded,
-            // the lazy read ran the initializer again (a second constructor
-            // call, whose own read of the handle saw x).
-            let seed = self
-                .module
-                .classes
-                .get(&cn)
-                .and_then(|cd| cd.properties.get(&prop))
-                .map(|p| p.value.to_value())
-                .unwrap_or_else(|| Value::zero(32));
-            let cells: Vec<String> = names
-                .iter()
-                .flat_map(|n| {
-                    std::iter::once(format!("{}::{}", n, prop))
-                        .chain(self.static_prop_key(n, &prop))
-                })
-                .collect();
-            for key in &cells {
-                if !self.class_statics.contains_key(key) {
-                    self.class_statics.insert(key.clone(), seed.clone());
-                }
-            }
-            let v = if let (Some(kind), true) = (cont_kind, is_new) {
-                // §15.3.1/§15.4.1: the constructor argument is the initial
-                // key count / the bound — allocating a zero-key semaphore
-                // made the first `get()` block forever.
-                let typed = self
-                    .module
+        // §6.8, §26.3: a package is elaborated before the design units that
+        // import it, so a class declared in a module runs these initializers
+        // after the package (and module) variable initializers below; a
+        // module-scope `static timer m = new;` whose constructor reads
+        // `uvm_pkg::uvm_cmdline_proc` sees it set (#61). Package and `$unit`
+        // classes keep running here, in front of the specialization statics.
+        let (module_class_call_inits, static_call_inits): (Vec<_>, Vec<_>) =
+            static_call_inits.into_iter().partition(|(cn, ..)| {
+                self.module
                     .classes
-                    .get(&cn)
-                    .and_then(|cd| cd.property_types.get(&prop))
-                    .is_some_and(|dt| self.mailbox_decl_is_typed(dt));
-                let ch = self.alloc_typed_container(kind, &ctor_args, typed);
-                Value::from_u64(ch as u64, 32)
-            } else if is_new {
-                // A CLASS-typed static with `= new(...)`/`= new` constructs
-                // the shared instance once at startup (§8.9) — eval_expr of a
-                // bare `new` has no receiver class and yielded 0 (null).
-                self.class_context_stack.push(Some(cn.clone()));
-                self.this_stack.push(None);
-                let v = self
-                    .construct_static_property(&cn, &prop, &ctor_args)
-                    .unwrap_or_else(|| Value::zero(32));
-                self.this_stack.pop();
-                self.class_context_stack.pop();
-                v
-            } else {
-                self.class_context_stack.push(Some(cn.clone()));
-                self.this_stack.push(None);
-                let v = self.eval_expr(&init);
-                self.this_stack.pop();
-                self.class_context_stack.pop();
-                v
-            };
-            for key in cells {
-                self.sync_static_proxy_init(&key, &v);
-                self.class_statics.insert(key, v.clone());
-            }
-        }
+                    .get(cn)
+                    .is_some_and(|cd| cd.declaring_module.is_some())
+            });
+        self.run_static_call_inits(static_call_inits);
 
         // §6.8/§8.25: a referenced specialization's static initialization
         // precedes initial processes, including a typedef whose only effect
@@ -1901,6 +1780,7 @@ impl Simulator {
         // time 0. The lazy read path would otherwise evaluate the initializer
         // on first use — re-evaluating against a later-mutated package var.
         // Run them here, once, after the package values are final.
+        self.run_static_call_inits(module_class_call_inits);
         self.exec_class_static_property_inits();
         // §16.5.1: a sampled-value function's default sampled values are the
         // values before time 0 — declaration initializers, else type
@@ -2583,6 +2463,146 @@ impl Simulator {
             }
             // Calls, system calls, patterns, etc. -> not a constant.
             _ => false,
+        }
+    }
+
+    /// Run class static property initializers that call a function or use
+    /// `= new` (§8.9), once per declaration; see `compile()` for the order.
+    fn run_static_call_inits(&mut self, static_call_inits: Vec<(String, String, Expression)>) {
+        // §6.8 / §8.9: a package class is listed under `pkg::C` and `C`.
+        // Its initializer runs once, and every spelling's cell holds the
+        // result. Keyed by declaration (name, property, initializer span) so
+        // cached designs, which rebuild separate Arcs, dedupe too.
+        let decl_of =
+            |classes: &HashMap<String, Arc<crate::compiler::elaborate::ElaboratedClass>>,
+             cn: &String,
+             prop: &String,
+             init: &Expression| {
+                let name = classes
+                    .get(cn)
+                    .map_or_else(|| cn.clone(), |cd| cd.name.clone());
+                (
+                    name,
+                    prop.clone(),
+                    init.span.start as usize,
+                    init.span.end as usize,
+                )
+            };
+        let mut spellings: HashMap<(String, String, usize, usize), Vec<String>> =
+            HashMap::default();
+        for (cn, prop, init) in &static_call_inits {
+            spellings
+                .entry(decl_of(&self.module.classes, cn, prop, init))
+                .or_default()
+                .push(cn.clone());
+        }
+        for (cn, prop, init) in static_call_inits {
+            let decl = decl_of(&self.module.classes, &cn, &prop, &init);
+            let Some(names) = spellings.remove(&decl) else {
+                continue;
+            };
+            // Run under the class's own name when it is registered: other
+            // static cells the initializer writes (`m_policy_names[...]` in
+            // uvm_reg_field) are read through that spelling.
+            let cn = if names.contains(&decl.0) { decl.0 } else { cn };
+            // A parameterized class's static initializers must NOT run here
+            // with no active specialization (`current_spec` is None at
+            // startup). Doing so collapses every value specialization
+            // (e.g. `special_comp#(1)` and `#(2)`) onto ONE bare-typedef
+            // typeid, because the class-local typedef
+            // `typedef special_comp#(N) special_comp_type;` cannot resolve
+            // its value parameter `N` without a spec. Instead, these run
+            // per-specialization via `ensure_spec_statics`, triggered when
+            // each specialization is first instantiated (see
+            // `instantiate_class_with_type_args`).
+            if self.class_is_parameterized(&cn) {
+                continue;
+            }
+            if self.initialize_static_struct(&cn, &prop, &init) {
+                continue;
+            }
+            // A STATIC mailbox/semaphore with `= new()` (e.g. class
+            // `static mailbox m_box = new();`) must be allocated as a
+            // real container — eval_expr of bare new() doesn't create one, so
+            // try_put/get silently fail.
+            let cont_kind = self
+                .module
+                .classes
+                .get(&cn)
+                .and_then(|cd| cd.properties.get(&prop))
+                .and_then(|s| s.type_name.as_deref())
+                .and_then(|t| self.builtin_container_kind(t));
+            let (is_new, ctor_args): (bool, Vec<Expression>) = match &init.kind {
+                ExprKind::Call(bx_call)
+                    if matches!(&bx_call.func.kind, ExprKind::Ident(h)
+                        if h.path.len() == 1 && h.path[0].name.name == "new") =>
+                {let (_func, args) = (&bx_call.func, &bx_call.args);
+                    (true, args.clone())
+                }
+                ExprKind::Ident(h) if h.path.len() == 1 && h.path[0].name.name == "new" => {
+                    (true, Vec::new())
+                }
+                _ => (false, Vec::new()),
+            };
+            // Seed before evaluating: a constructor or initializer function
+            // can read this static while it still holds its default. Unseeded,
+            // the lazy read ran the initializer again (a second constructor
+            // call, whose own read of the handle saw x).
+            let seed = self
+                .module
+                .classes
+                .get(&cn)
+                .and_then(|cd| cd.properties.get(&prop))
+                .map(|p| p.value.to_value())
+                .unwrap_or_else(|| Value::zero(32));
+            let cells: Vec<String> = names
+                .iter()
+                .flat_map(|n| {
+                    std::iter::once(format!("{}::{}", n, prop))
+                        .chain(self.static_prop_key(n, &prop))
+                })
+                .collect();
+            for key in &cells {
+                if !self.class_statics.contains_key(key) {
+                    self.class_statics.insert(key.clone(), seed.clone());
+                }
+            }
+            let v = if let (Some(kind), true) = (cont_kind, is_new) {
+                // §15.3.1/§15.4.1: the constructor argument is the initial
+                // key count / the bound — allocating a zero-key semaphore
+                // made the first `get()` block forever.
+                let typed = self
+                    .module
+                    .classes
+                    .get(&cn)
+                    .and_then(|cd| cd.property_types.get(&prop))
+                    .is_some_and(|dt| self.mailbox_decl_is_typed(dt));
+                let ch = self.alloc_typed_container(kind, &ctor_args, typed);
+                Value::from_u64(ch as u64, 32)
+            } else if is_new {
+                // A CLASS-typed static with `= new(...)`/`= new` constructs
+                // the shared instance once at startup (§8.9) — eval_expr of a
+                // bare `new` has no receiver class and yielded 0 (null).
+                self.class_context_stack.push(Some(cn.clone()));
+                self.this_stack.push(None);
+                let v = self
+                    .construct_static_property(&cn, &prop, &ctor_args)
+                    .unwrap_or_else(|| Value::zero(32));
+                self.this_stack.pop();
+                self.class_context_stack.pop();
+                v
+            } else {
+                self.class_context_stack.push(Some(cn.clone()));
+                self.this_stack.push(None);
+                let v = self.eval_expr(&init);
+                self.this_stack.pop();
+                self.class_context_stack.pop();
+                v
+            };
+            for key in cells {
+                self.sync_static_proxy_init(&key, &v);
+                self.class_statics.insert(key, v.clone());
+            }
         }
     }
 
