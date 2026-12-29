@@ -588,7 +588,7 @@ pub(super) fn cell_real(sim: &Simulator, id: usize) -> bool {
     !is_packed_id(id) && sim.signal_real.get(id).copied().unwrap_or(false)
 }
 
-fn cell_two_state(sim: &Simulator, id: usize) -> bool {
+pub(super) fn cell_two_state(sim: &Simulator, id: usize) -> bool {
     if is_packed_id(id) {
         // A two-state element stores no x/z plane.
         sim.packed.locate(id).is_some_and(|(seg, _)| seg.xmask == 0)

@@ -8,6 +8,12 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — `vpi_put_value` converts x and z bits to 0 when it
+  writes a 2-state variable such as `bit`, `int` or `byte` (§6.11.2,
+  §38.34), in every value format and for immediate, scheduled and forced
+  writes. Before, the variable kept x and z, and a cocotb test that wrote
+  `X` into a `bit` signal read it back unchanged.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
