@@ -112,6 +112,18 @@ impl Simulator {
             }
         }
         self.initialize_pending_class_properties(handle, class);
+        // §8.7: this was the base constructor that a constructor of the
+        // same object called (`super.new()`, explicitly or not). Its
+        // caller's properties are initialized now, before the rest of the
+        // caller's body, as when a declared `new` returns. Before, they
+        // waited for the end of construction and overwrote what the
+        // constructor bodies had assigned.
+        if let Some((caller_handle, caller_class)) = self.ctor_class_stack.last().cloned()
+            && caller_handle == handle
+            && caller_class != class
+        {
+            self.initialize_pending_class_properties(handle, &caller_class);
+        }
         Some(Value::zero(32))
     }
 

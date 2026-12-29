@@ -8,6 +8,12 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — A class's property initializers run when its base
+  constructor returns, before the rest of its own constructor body, also
+  when the base declares no `new` (§8.7). Before, they ran after every
+  constructor body and overwrote what the bodies had assigned. UVM 1.2's
+  `uvm_line_printer` now prints on one line.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
