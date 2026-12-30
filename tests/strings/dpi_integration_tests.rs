@@ -785,3 +785,19 @@ fn dpi_open_array_struct_member_writeback_test() {
         "tests/dpi/open_array_struct_member.sv",
     );
 }
+
+/// §7.4.1, §37.17: `vpi_handle_by_index` on a vector with several packed
+/// dimensions selects one dimension at a time down to a bit, for logic,
+/// ascending and negative ranges and packed arrays of enums and structs,
+/// with reads, writes and a value-change callback through the sub-handles.
+/// See tests/dpi/vpi_packed_dims.c.
+#[test]
+fn vpi_packed_multidimensional_selects() {
+    let so = compile_dpi_lib("tests/dpi/vpi_packed_dims.c", "vpi_packed_dims");
+    let log = run_xezim_with_vpi_timeout(&so, "tests/dpi/vpi_packed_dims.sv", 60);
+    assert!(
+        log.contains("RESULT: PASSED") && log.contains("SV checks done") && !log.contains("FAIL"),
+        "vpi_packed_dims reported failures:\n{}",
+        log
+    );
+}
