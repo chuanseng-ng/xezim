@@ -5553,10 +5553,9 @@ fn select_chain(
     if indices.len() <= nun {
         return element_handle(m, sim, o, &flat, &t, base_full, indices);
     }
-    if indices.len() != nun + 1 {
-        return None;
-    }
-    // A bit of a packed vector: the object's own, or its element's.
+    // §7.4.1, §37.17: the indices after the unpacked ones select within the
+    // packed (element) vector, one packed dimension each, outermost first,
+    // then one bit of an element that has no packed dimension left.
     let (id, elem_full) = if nun == 0 {
         (sig?, base_full.to_string())
     } else {
@@ -5566,36 +5565,94 @@ fn select_chain(
         }
         (eh.signal_id, eh.full_name.clone())
     };
-    let idx = indices[nun];
-    let w = sim.signal_widths.get(id).copied().unwrap_or(0) as i64;
-    let phys = match t.packed.first() {
-        Some(&(l, r)) => {
-            let (lo, hi) = (l.min(r), l.max(r));
-            if idx < lo || idx > hi || t.packed.len() > 1 {
-                return None;
-            }
-            if l >= r { idx - r } else { r - idx }
-        }
-        None if w > 1 && idx >= 0 && idx < w => idx,
-        None => return None,
+    let w = sim.signal_widths.get(id).copied().unwrap_or(0);
+    let mut et = t.clone();
+    et.unpacked.clear();
+    let (lsb, width, rest) = packed_select(&et, w, &indices[nun..])?;
+    let ty = match &rest {
+        None if net => c::NET_BIT,
+        None => c::REG_BIT,
+        Some(r) if net => m.net_type_code(r),
+        Some(r) => m.var_type_code(r),
     };
-    let ty = if net { c::NET_BIT } else { c::REG_BIT };
     let leaf = elem_full
         .rsplit('.')
         .next()
         .unwrap_or(&elem_full)
         .to_string();
+    let sel: String = indices[nun..].iter().map(|i| format!("[{i}]")).collect();
     let mut h = VpiHandle::signal(
         id,
         ty,
-        &format!("{}[{}]", leaf, idx),
-        &format!("{}[{}]", elem_full, idx),
+        &format!("{leaf}{sel}"),
+        &format!("{elem_full}{sel}"),
     );
     h.is_param = matches!(m.objs[o as usize].d, OData::Param { .. });
     h.kind = VpiKind::Slice;
-    h.lsb = phys as u32;
-    h.width = 1;
+    h.lsb = lsb;
+    h.width = width;
     Some(h)
+}
+
+/// §7.4.1, §37.17: `indices`, outermost first, applied to a vector of packed
+/// type `t` and `w` bits: the offset of the selected bits from the vector's
+/// LSB, their width, and the type left (`None` for a single bit). An index
+/// selects in the outermost packed dimension left; with none left, it
+/// selects one bit of a multi-bit element (an enum, struct, union or
+/// integer atom).
+fn packed_select(t: &TDesc, w: u32, indices: &[i64]) -> Option<(u32, u32, Option<TDesc>)> {
+    let mut lsb: u64 = 0;
+    let mut width = u64::from(w);
+    let mut left = Some(t.clone());
+    for &idx in indices {
+        let cur = left.take()?;
+        if let Some(&(l, r)) = cur.packed.first() {
+            let (lo, hi) = (l.min(r), l.max(r));
+            if idx < lo || idx > hi {
+                return None;
+            }
+            let count = (hi - lo) as u64 + 1;
+            let phys = (if l >= r { idx - r } else { r - idx }) as u64;
+            let stride = width / count;
+            lsb += phys * stride;
+            width = stride;
+            let mut rest = cur;
+            rest.packed.remove(0);
+            let bit = rest.packed.is_empty()
+                && matches!(
+                    rest.kind,
+                    TKind::Logic | TKind::Reg | TKind::Bit | TKind::Implicit | TKind::Unknown
+                );
+            left = (!bit).then_some(rest);
+        } else {
+            if width <= 1 || idx < 0 || idx as u64 >= width {
+                return None;
+            }
+            lsb += idx as u64;
+            width = 1;
+        }
+    }
+    Some((u32::try_from(lsb).ok()?, u32::try_from(width).ok()?, left))
+}
+
+/// The packed type left after the indices of select name `full`, when they
+/// go past the unpacked dimensions of its object: `Some(None)` for a bit.
+fn packed_select_rest(m: &VpiModel, sim: &Simulator, h: &VpiHandle) -> Option<Option<TDesc>> {
+    let (o, _, ix) = resolve_select(m, &h.full_name)?;
+    let td = obj_td(m, o)?;
+    let t = &m.tdescs[td as usize];
+    let nun = t.unpacked.len();
+    if ix.len() <= nun {
+        return None;
+    }
+    let mut et = t.clone();
+    et.unpacked.clear();
+    let w = if nun == 0 {
+        sim.signal_widths.get(h.signal_id).copied()?
+    } else {
+        m.td_width(&et)
+    };
+    packed_select(&et, w, &ix[nun..]).map(|(_, _, rest)| rest)
 }
 
 /// The element of array object `o` at `idx` (one index per dimension from
@@ -5793,6 +5850,16 @@ pub(super) fn handle(
                             // dimension of a sub-array. cocotb reads them for
                             // every element it makes a handle for; a NULL here
                             // made it read a value through a null handle.
+                            c::LEFT_RANGE | c::RIGHT_RANGE
+                                if let Some(rest) = packed_select_rest(m, sim, h) =>
+                            {
+                                // §37.17: a packed sub-array's outermost
+                                // dimension left; a bit or element has none.
+                                let ends = rest.and_then(|t| t.packed.first().copied());
+                                out(ends.map(|(l, rr)| {
+                                    int_const(if rel == c::LEFT_RANGE { l } else { rr })
+                                }))
+                            }
                             c::LEFT_RANGE | c::RIGHT_RANGE => {
                                 let Some(mut td) = obj_td(m, o) else {
                                     return out(None);
@@ -6164,6 +6231,17 @@ pub(super) fn iterate(
             Some(h) => match ident(m, h) {
                 Some(MRef::Scope(s)) => scope_iter(m, sim, rel, s)?,
                 Some(MRef::Obj(o)) => obj_iter(m, sim, rel, o, h)?,
+                // §37.17: the packed dimensions a sub-array select keeps.
+                None if rel == c::RANGE && h.kind == VpiKind::Slice => {
+                    match packed_select_rest(m, sim, h)? {
+                        Some(rest) => rest
+                            .packed
+                            .iter()
+                            .map(|&(l, r)| dyn_range_handle(l, r))
+                            .collect(),
+                        None => Vec::new(),
+                    }
+                }
                 None => {
                     if h.kind == VpiKind::Obj && h.signal_id == usize::MAX {
                         Vec::new()
@@ -6960,8 +7038,8 @@ fn bit_get(m: &VpiModel, sim: &Simulator, prop: c_int, h: &VpiHandle) -> Option<
         c::SIZE if h.kind == VpiKind::Slice => h.width as c_int,
         c::SIZE if h.kind == VpiKind::Memory => h.width as c_int,
         c::SIZE => sim.signal_widths.get(h.signal_id).copied().unwrap_or(0) as c_int,
-        c::SCALAR if h.kind == VpiKind::Slice => 1,
-        c::VECTOR if h.kind == VpiKind::Slice => 0,
+        c::SCALAR if h.kind == VpiKind::Slice => i32::from(h.width <= 1),
+        c::VECTOR if h.kind == VpiKind::Slice => i32::from(h.width > 1),
         c::DIRECTION => h.direction,
         c::PORT_INDEX if h.type_code == c::PORT_BIT => match m.port_by_name(base) {
             Some(p) => match &m.objs[p as usize].d {
