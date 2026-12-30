@@ -357,6 +357,9 @@ impl Simulator {
         // we hand the slice into `check_edges_inner` (which needs &mut self).
         let positions = self.toggled_clock_positions.clone();
         self.check_edges_inner(Some(&positions), false);
+        if !self.vpi_put_held.is_empty() {
+            self.vpi_put_held.clear();
+        }
         self.prof_clocks_only_detect += 1;
         self.drain_edge_exec_rescan();
     }

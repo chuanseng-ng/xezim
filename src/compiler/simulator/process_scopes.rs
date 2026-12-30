@@ -8104,6 +8104,9 @@ impl Simulator {
     pub(super) fn check_edges(&mut self) {
         self.check_edges_pass();
         self.drain_edge_exec_rescan();
+        if !self.vpi_put_held.is_empty() {
+            self.vpi_put_held.clear();
+        }
     }
 
     /// §9.2 re-trigger drain. A blocking write to an edge-sensitive signal

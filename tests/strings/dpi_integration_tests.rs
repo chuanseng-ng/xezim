@@ -785,3 +785,19 @@ fn dpi_open_array_struct_member_writeback_test() {
         "tests/dpi/open_array_struct_member.sv",
     );
 }
+
+/// §4.4.2.3, §38.34: a zero-delay vpiInertialDelay put that a clock's
+/// value-change callback makes is not seen by the flops that clock edge
+/// woke; they sample the old value, and the write lands one cycle later
+/// (cocotb's `COCOTB_TRUST_INERTIAL_WRITES=1`). A vpiNoDelay write in the
+/// same callback is visible at once. See tests/dpi/vpi_inertial_edge_put.c.
+#[test]
+fn vpi_inertial_put_from_edge_callback_misses_that_edge() {
+    let so = compile_dpi_lib("tests/dpi/vpi_inertial_edge_put.c", "vpi_inertial_edge_put");
+    let log = run_xezim_with_vpi_timeout(&so, "tests/dpi/vpi_inertial_edge_put.sv", 60);
+    assert!(
+        log.contains("RESULT: PASSED") && !log.contains("FAIL"),
+        "vpi_inertial_edge_put reported failures:\n{}",
+        log
+    );
+}

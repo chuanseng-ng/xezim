@@ -76,6 +76,19 @@ impl VpiPutQueue {
         self.lock().entries.first_key_value().map(|(key, _)| key.0)
     }
 
+    /// Whether a write is due by `now` whose sequence number `held` keeps.
+    pub(super) fn has_due(&self, now: u64, held: impl Fn(u64) -> bool) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        let state = self.lock();
+        state
+            .entries
+            .keys()
+            .take_while(|key| key.0 <= now)
+            .any(|key| !held(key.1))
+    }
+
     pub(super) fn contains(&self, key: VpiPutKey) -> bool {
         self.lock().entries.contains_key(&key)
     }
@@ -107,23 +120,27 @@ impl VpiPutQueue {
     }
 
     /// Claim a due write and remove it from both indexes before running any
-    /// effects. A cancellation can win before this point.
+    /// effects. A cancellation can win before this point. Writes whose
+    /// sequence number `held` keeps stay queued, and later ones can pass them.
     pub(super) fn pop_due(
         &self,
         now: u64,
         batch_tick: Option<u64>,
+        held: impl Fn(u64) -> bool,
     ) -> Option<(VpiPutKey, PendingPut)> {
         if self.is_empty() {
             return None;
         }
         let mut state = self.lock();
-        let (key, put) = state.entries.first_key_value()?;
-        if key.0 > now
-            || batch_tick.is_some_and(|tick| key.0 != tick || !put.batch_with_zero_delay_puts)
-        {
+        let (&key, put) = state
+            .entries
+            .iter()
+            .take_while(|(key, _)| key.0 <= now)
+            .find(|(key, _)| !held(key.1))?;
+        if batch_tick.is_some_and(|tick| key.0 != tick || !put.batch_with_zero_delay_puts) {
             return None;
         }
-        let (key, put) = state.entries.pop_first()?;
+        let put = state.entries.remove(&key)?;
         state.targets.remove(&(put.target, key));
         self.0
             .has_entries

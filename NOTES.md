@@ -8,6 +8,12 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — A zero-delay `vpiInertialDelay` put made from the
+  value-change callback of a clock edge no longer reaches the flops that
+  edge woke. They sample the old value, and the write lands one cycle later
+  (§4.4.2.3, §38.34). cocotb's `test_writes_dont_update_hdl_this_delta`
+  with `COCOTB_TRUST_INERTIAL_WRITES=1` now passes.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).

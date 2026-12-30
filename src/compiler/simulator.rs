@@ -5963,6 +5963,10 @@ pub struct Simulator {
     vpi_slot_started: u64,
     vpi_puts: vpi_put_queue::VpiPutQueue,
     vpi_put_seq: u64,
+    /// §4.4.2.3, §38.34: sequence numbers of the puts that callbacks of a
+    /// put pass queued, held until the next edge pass (`apply_due_vpi_puts`).
+    /// Lives within one slot, so checkpoints do not save it.
+    vpi_put_held: Vec<std::ops::Range<u64>>,
     vpi_committing_put_batch: bool,
     /// `$display` output written since the stdout sink was last synced, so a
     /// VPI callback's own output can be ordered after it cheaply.

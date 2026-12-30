@@ -7159,6 +7159,7 @@ impl Simulator {
             vpi_slot_started: u64::MAX,
             vpi_puts: Default::default(),
             vpi_put_seq: 0,
+            vpi_put_held: Vec::new(),
             vpi_committing_put_batch: false,
             stdout_unsynced: false,
             file_handles: HashMap::default(),
