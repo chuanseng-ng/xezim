@@ -8,6 +8,15 @@ in [docs/user-guide.md](docs/user-guide.md); building and contributing are in
 
 ### Unreleased
 
+- **Correctness** — `vpi_handle_by_index` on a vector with several packed
+  dimensions selects one dimension at a time, down to a bit, as in
+  `p[1][2][0]` for `logic [1:0][2:0][3:0] p` (§7.4.1, §37.17). This works
+  for ascending and negative ranges and for packed arrays of enums,
+  structs and unions. The sub-handles report their own type, size and
+  ranges, and take reads, writes and value-change callbacks. Before, the
+  first index returned NULL, and cocotb failed 19 of the 32 tests in its
+  packed-array suite.
+
 - **Performance** — Signal reads in RTL and memory models skip redundant
   function and class parameter lookups. Unqualified names still resolve
   in the active instance (§23.8).
