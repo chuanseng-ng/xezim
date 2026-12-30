@@ -102,23 +102,45 @@ impl Simulator {
 
     #[inline]
     pub(super) fn vpi_put_due(&self) -> bool {
-        self.next_vpi_put_time().is_some_and(|tick| tick <= self.time)
+        if self.vpi_puts.is_empty() {
+            return false;
+        }
+        self.vpi_put_due_now()
+    }
+
+    #[cold]
+    fn vpi_put_due_now(&self) -> bool {
+        if self.vpi_put_held.is_empty() {
+            return self
+                .next_vpi_put_time()
+                .is_some_and(|tick| tick <= self.time);
+        }
+        self.vpi_puts
+            .has_due(self.time, |seq| self.vpi_put_is_held(seq))
+    }
+
+    fn vpi_put_is_held(&self, seq: u64) -> bool {
+        self.vpi_put_held.iter().any(|r| r.contains(&seq))
     }
 
     pub(super) fn apply_due_vpi_puts(&mut self) -> bool {
         // At maturity these writes have no owning HDL process (§9.4.2).
         let was_no_writer = std::mem::replace(&mut self.edge_exec_no_writer, true);
         let mut applied = false;
+        // §4.4.2.3, §38.34: a zero-delay put that a callback of this pass
+        // queues (a write from the value-change callback of a clock this pass
+        // drove) is held until the next edge pass has run the blocks this
+        // pass woke. Applied earlier in the slot, it reached an
+        // `always @(posedge clk)` before the block sampled its old value.
+        // Puts queued after the pass, by processes or later callbacks, are
+        // not held.
         let first_new = self.vpi_put_seq;
-        let mut rearmed = 0;
+        let queue = self.vpi_puts.clone();
+        let held = |sim: &Self, seq: u64| seq >= first_new || sim.vpi_put_is_held(seq);
         while !self.finished
             && !self.zero_delay_defer_pending
-            && let Some((key, put)) = self.vpi_puts.pop_due(self.time, None)
+            && let Some((key, put)) = queue.pop_due(self.time, None, |seq| held(self, seq))
         {
-            // Callbacks may schedule another pass at the same time.
-            if key.1 >= first_new && !self.continue_vpi_put_pass(&mut rearmed) {
-                break;
-            }
             if !put.batch_with_zero_delay_puts {
                 applied |= deposit_target(self, put.target, put.value, put.sticky);
                 continue;
@@ -128,16 +150,17 @@ impl Simulator {
             // deposits at once. Commit that group before invoking any watcher.
             self.vpi_committing_put_batch = true;
             applied |= deposit_target(self, put.target, put.value, put.sticky);
-            while let Some((key, put)) = self.vpi_puts.pop_due(self.time, Some(key.0)) {
-                if key.1 >= first_new && !self.continue_vpi_put_pass(&mut rearmed) {
-                    break;
-                }
+            while let Some((_, put)) = queue.pop_due(self.time, Some(key.0), |seq| held(self, seq))
+            {
                 applied |= deposit_target(self, put.target, put.value, put.sticky);
             }
             self.vpi_committing_put_batch = false;
             self.vpi_vc_after_put_batch();
         }
         self.edge_exec_no_writer = was_no_writer;
+        if applied && self.vpi_put_seq > first_new {
+            self.vpi_put_held.push(first_new..self.vpi_put_seq);
+        }
         applied
     }
 
@@ -1059,7 +1082,7 @@ mod scheduled_put_tests {
                 queue.cancel(key)
             });
             start.wait();
-            let applied = queue.pop_due(12, None).is_some();
+            let applied = queue.pop_due(12, None, |_| false).is_some();
             (worker.join().unwrap(), applied)
         });
         assert_ne!(canceled, applied);
